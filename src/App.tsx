@@ -18,6 +18,16 @@ import {
   type LampGenieRealtimeSession,
 } from './lampGenieRealtime'
 import './App.css'
+import {
+  formatListPhone,
+  holidaySpecialActive,
+  insideLineFor,
+  listSendProblem,
+  parseHolidayList,
+  readyHolidayRows,
+  sendCreditCostForCount,
+} from '../worker/holiday-list.js'
+import { readHolidayListBytes } from '../worker/holiday-list-files.js'
 
 type CardDetails = {
   recipientName: string
@@ -520,7 +530,6 @@ const interviewSessionStorageKey = 'cardGenieInterviewSession'
 const interviewSessionMaxAgeMs = 12 * 60 * 60 * 1000
 const interviewSessionVersion = 1 as const
 const sendCreditCostSingle = 3
-const sendCreditCostPerRecipient = 2
 const maxDeliveryRecipients = 10
 const coverRevisionCost = 1
 const coverAnimationCreditCost = 3
@@ -709,14 +718,7 @@ const validateMailingAddress = (address: MailingAddress, label: string) => {
   }
 }
 
-const getSendCreditCost = (recipientCount: number) => {
-  const count = Math.max(0, Math.floor(recipientCount))
-  if (count <= 0) {
-    return sendCreditCostSingle
-  }
-
-  return Math.max(sendCreditCostSingle, sendCreditCostPerRecipient * count)
-}
+const getSendCreditCost = (recipientCount: number) => sendCreditCostForCount(recipientCount)
 const scheduleMinLeadMs = 15 * 60 * 1000
 const scheduleMaxLeadMs = 365 * 24 * 60 * 60 * 1000
 const padTwo = (value: number) => String(value).padStart(2, '0')
@@ -3573,6 +3575,17 @@ function App() {
       ? initialFormDraft.deliveryDestinations
       : [''],
   )
+  const [holidayListOpen, setHolidayListOpen] = useState(false)
+  const [holidayListDraft, setHolidayListDraft] = useState('')
+  const [holidayListRemoved, setHolidayListRemoved] = useState<string[]>([])
+  const [holidayListFlipped, setHolidayListFlipped] = useState<string[]>([])
+  const [holidayListPreviewId, setHolidayListPreviewId] = useState('')
+  const [holidayListNotice, setHolidayListNotice] = useState('')
+  const [holidayListConsent, setHolidayListConsent] = useState(false)
+  const [holidayListSheetUrl, setHolidayListSheetUrl] = useState('')
+  const [holidayListSheetBusy, setHolidayListSheetBusy] = useState(false)
+  const [holidayListImportOpen, setHolidayListImportOpen] = useState(true)
+  const [holidayListSheetOpen, setHolidayListSheetOpen] = useState(false)
   const [printOrderStep, setPrintOrderStep] = useState<PrintOrderStep>(() =>
     isPrintOrderStep(initialFormDraft?.printOrderStep) ? initialFormDraft.printOrderStep : 'closed',
   )
@@ -3594,6 +3607,7 @@ function App() {
   const [showMoreSendOptions, setShowMoreSendOptions] = useState(false)
   const [showAnotherSend, setShowAnotherSend] = useState(false)
   const pendingSendAfterAuthRef = useRef(false)
+  const pendingListSendAfterAuthRef = useRef(false)
   const accountTokenRef = useRef('')
   const creditsRef = useRef(0)
   const deliveryFormRef = useRef<HTMLFormElement>(null)
@@ -3862,9 +3876,34 @@ function App() {
     () => details.recipientName.trim() || details.recipientType.trim() || 'Someone special',
     [details.recipientName, details.recipientType],
   )
+  const holidayListRows = useMemo(() => {
+    const flipped = new Set(holidayListFlipped)
+    return parseHolidayList(holidayListDraft)
+      .filter((row) => !holidayListRemoved.includes(row.id))
+      .map((row) => {
+        if (!row.ok || !row.alternateDestination || !flipped.has(row.id)) return row
+        return {
+          ...row,
+          method: row.alternateMethod,
+          destination: row.alternateDestination,
+          alternateMethod: row.method,
+          alternateDestination: row.destination,
+        }
+      })
+  }, [holidayListDraft, holidayListFlipped, holidayListRemoved])
+  const holidayPreviewRow = holidayListRows.find((row) => row.id === holidayListPreviewId && row.ok) || null
+  const sharedListName = useMemo(() => {
+    if (!isRecipientView) return ''
+    return new URLSearchParams(window.location.search).get('to')?.trim().slice(0, 80) || ''
+  }, [isRecipientView])
   const envelopeLabel = useMemo(
-    () => details.recipientName.trim() || details.recipientType.trim() || 'Someone special',
-    [details.recipientName, details.recipientType],
+    () =>
+      holidayPreviewRow?.name ||
+      sharedListName ||
+      details.recipientName.trim() ||
+      details.recipientType.trim() ||
+      'Someone special',
+    [details.recipientName, details.recipientType, holidayPreviewRow, sharedListName],
   )
   const senderLabel = useMemo(() => details.senderName.trim() || 'Your Name', [details.senderName])
   const thankYouCardHref = useMemo(() => {
@@ -3885,9 +3924,41 @@ function App() {
     recipientHeadline.length > 42 ? 'is-long' : recipientHeadline.length > 32 ? 'is-medium' : ''
   const stampSrc = `${import.meta.env.BASE_URL}stamp.webp`
   const defaultGreeting = ''
-  const insideGreeting = cardGreeting ?? defaultGreeting
+  const insideGreeting =
+    holidayPreviewRow?.insideLine ||
+    (sharedListName ? insideLineFor(sharedListName) : '') ||
+    cardGreeting ||
+    defaultGreeting
   const cardSignatureLabel = cardSignature ?? senderLabel
   const textSenderName = /^your name$/i.test(cardSignatureLabel.trim()) ? '' : cardSignatureLabel
+  const holidayListReadyCount = readyHolidayRows(holidayListRows).length
+  const holidayListSendsText = holidayListRows.some((row) => row.ok && row.method === 'text')
+  const holidayListSendCost = getSendCreditCost(holidayListReadyCount)
+  const holidayListBlocker = (() => {
+    if (!holidayListReadyCount && !holidayListDraft.trim()) return null
+    const sizeProblem = listSendProblem(holidayListRows)
+    if (sizeProblem) return { kind: 'list' as const, message: sizeProblem }
+    if (holidayListSendsText && !textSenderName.trim()) {
+      return { kind: 'name' as const, message: 'Add your name so they know who sent the card.' }
+    }
+    if (holidayListSendsText && !holidayListConsent) {
+      return { kind: 'consent' as const, message: 'Check the box to text the mobile numbers on this list.' }
+    }
+    if (!accountSession?.token) {
+      return { kind: 'signin' as const, message: 'Confirm your mobile number, then send the list.' }
+    }
+    if (credits < holidayListSendCost) {
+      return {
+        kind: 'credits' as const,
+        message: `You need ${holidayListSendCost} credits to send this list. You have ${credits}.`,
+      }
+    }
+    if (!hasViewedInside && step !== 'inside') {
+      return { kind: 'inside' as const, message: 'Take a quick look inside first, then send the list.' }
+    }
+    return null
+  })()
+  const holidayListCanSend = holidayListBlocker === null && holidayListReadyCount > 0
   // Mirrors buildDeliveryCopy + formatSmsBody in worker/index.js.
   const smsPreviewText = `Card Genie: ${(() => {
     const firstName = details.recipientName.trim().split(/\s+/).filter(Boolean)[0] || ''
@@ -4218,7 +4289,7 @@ function App() {
                 ? 'listening'
                 : 'your-turn'
               : 'get-ready'
-  const showSendActions = step === 'front' || step === 'inside'
+  const showSendActions = step === 'front' || step === 'inside' || (step === 'envelope' && (Boolean(holidayListPreviewId) || hasViewedInside))
   const sendFormVisible = showSendActions && Boolean(card) && !isRecipientView
   accountTokenRef.current = accountSession?.token || ''
   creditsRef.current = credits
@@ -9539,7 +9610,10 @@ function App() {
   }
 
   const openPrintOrder = () => {
-    if (!requireInsideViewed(setPrintOrderNotice)) {
+    if (!requireInsideViewed((message) => {
+      setPrintOrderNotice(message)
+      setDeliveryNotice(message)
+    })) {
       return
     }
     const knownEmail = resolveKnownShopperEmail()
@@ -9585,6 +9659,97 @@ function App() {
       return
     }
     void buyCreditPack(creditPacks[0])
+  }
+
+  const renderSendAccountGate = () => {
+    if (accountSession || !sendAuthOpen) return null
+    return (
+      <div className="account-gate">
+        <span className="field-title">Confirm your number to send</span>
+        {accountCodeSentTo ? (
+          <>
+            <p className="field-help">
+              We texted a code to <strong>{accountCodeSentTo}</strong>.
+            </p>
+            <label>
+              Text code
+              <input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={accountCode}
+                onChange={(event) => setAccountCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="6-digit code"
+              />
+            </label>
+            {(isVerifyingAccountCode || accountCodeReady) && (
+              <button
+                className="primary-button"
+                type="button"
+                disabled={isVerifyingAccountCode}
+                aria-busy={isVerifyingAccountCode}
+                onClick={() => void verifyAccountCode()}
+              >
+                {isVerifyingAccountCode ? 'Checking...' : 'Confirm and send'}
+              </button>
+            )}
+            <p className="account-gate-links">
+              <button
+                className="text-action-link"
+                type="button"
+                disabled={isSendingAccountCode}
+                aria-busy={isSendingAccountCode}
+                onClick={() => void requestAccountCode()}
+              >
+                {isSendingAccountCode ? 'Sending...' : 'Resend code'}
+              </button>
+              <span aria-hidden="true">·</span>
+              <button
+                className="text-action-link"
+                type="button"
+                onClick={() => {
+                  setAccountCodeSentTo('')
+                  setAccountCode('')
+                  setDeliveryNotice('')
+                  setHolidayListNotice('')
+                  focusFieldAfterRender('.account-gate input[type="tel"]')
+                }}
+              >
+                Use a different number
+              </button>
+            </p>
+          </>
+        ) : (
+          <>
+            <label>
+              Mobile number
+              <input
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                value={accountPhone}
+                onChange={(event) => {
+                  setAccountPhone(event.target.value)
+                  if (event.target.value.trim()) trackLanding('confirm_opened')
+                }}
+                placeholder="(925) 555-1234"
+              />
+            </label>
+            {(isSendingAccountCode || accountPhoneReady) && (
+              <button
+                className="primary-button"
+                type="button"
+                disabled={isSendingAccountCode}
+                aria-busy={isSendingAccountCode}
+                onClick={() => void requestAccountCode()}
+              >
+                {isSendingAccountCode ? 'Sending code...' : 'Text me a code'}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    )
   }
 
   const renderAfterSendToggle = () => {
@@ -11253,8 +11418,13 @@ function App() {
         trackFunnelConversion('account_created')
       }
       const bonusCredits = Number(data.phoneVerifyBonusCredits) || 0
+      const continueList = pendingListSendAfterAuthRef.current
       const continueSend = pendingSendAfterAuthRef.current
-      if (continueSend) {
+      if (continueList) {
+        pendingListSendAfterAuthRef.current = false
+        setSendAuthOpen(false)
+        setHolidayListNotice('')
+      } else if (continueSend) {
         pendingSendAfterAuthRef.current = false
         setSendAuthOpen(false)
       }
@@ -11262,7 +11432,9 @@ function App() {
         data.isNew && bonusCredits > 0
           ? `Your number is confirmed. We added ${bonusCredits} credits for registering.`
           : data.message || 'Your number is confirmed. You can send the card.'
-      if (continueSend && !signingInFromAccount) {
+      if (continueList && !signingInFromAccount) {
+        window.setTimeout(() => void sendHolidayList(), 0)
+      } else if (continueSend && !signingInFromAccount) {
         setDeliveryNotice('')
         if (data.isNew && bonusCredits > 0) {
           setCreditNotice(`+${bonusCredits} credits for confirming your mobile number.`)
@@ -11428,6 +11600,137 @@ function App() {
       void loadSavedRecipients()
     } catch (caughtError) {
       setDeliveryNotice(caughtError instanceof Error ? caughtError.message : 'Unable to schedule the card.')
+    } finally {
+      setIsDelivering(false)
+      clearActionFeedback()
+    }
+  }
+
+  const applyHolidayListText = (text: string, closeImport = false) => {
+    setHolidayListDraft(text)
+    setHolidayListRemoved([])
+    setHolidayListFlipped([])
+    setHolidayListPreviewId('')
+    setHolidayListNotice('')
+    if (closeImport && text.trim()) setHolidayListImportOpen(false)
+  }
+
+  const previewHolidayPerson = (rowId: string) => {
+    setHolidayListPreviewId(rowId)
+    setStep('envelope')
+    window.setTimeout(() => {
+      previewPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 40)
+  }
+
+  const readHolidayListSheet = async () => {
+    const url = holidayListSheetUrl.trim()
+    if (!url) {
+      setHolidayListNotice('Paste a Google Sheets link.')
+      return
+    }
+    setHolidayListSheetBusy(true)
+    setHolidayListNotice('')
+    try {
+      const response = await fetch(apiUrl('/api/holiday-list-sheet'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      })
+      const payload = (await response.json().catch(() => ({}))) as { error?: string; text?: string }
+      if (!response.ok) {
+        setHolidayListNotice(payload.error || 'Card Genie could not read that sheet.')
+        return
+      }
+      applyHolidayListText(String(payload.text || ''), true)
+    } catch {
+      setHolidayListNotice('Card Genie could not read that sheet. Download it as Excel or CSV instead.')
+    } finally {
+      setHolidayListSheetBusy(false)
+    }
+  }
+
+  const sendHolidayList = async () => {
+    setHolidayListNotice('')
+    setError('')
+    if (!requireInsideViewed(setHolidayListNotice)) return
+    const problem = listSendProblem(holidayListRows)
+    if (problem) {
+      setHolidayListNotice(problem)
+      return
+    }
+    const ready = readyHolidayRows(holidayListRows)
+    const sendsText = ready.some((row) => row.method === 'text')
+    if (sendsText && !textSenderName.trim()) {
+      setHolidayListNotice('Add your name so they know who sent the card.')
+      return
+    }
+    if (sendsText && !holidayListConsent) {
+      setHolidayListNotice('Check the box to text the people who have a mobile number.')
+      return
+    }
+    if (!accountTokenRef.current) {
+      pendingListSendAfterAuthRef.current = true
+      pendingSendAfterAuthRef.current = false
+      setSendAuthOpen(true)
+      setHolidayListNotice('Confirm your mobile number, then send the list.')
+      window.setTimeout(() => {
+        const field = document.querySelector<HTMLInputElement>('.holiday-list-panel .account-gate input')
+        field?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        field?.focus()
+      }, 60)
+      return
+    }
+    const sendCost = getSendCreditCost(ready.length)
+    if (creditsRef.current < sendCost) {
+      promptNeedCredits(
+        `You need ${sendCost} credits to send this list of ${ready.length}. You currently have ${credits}.`,
+        'send',
+      )
+      return
+    }
+    setIsDelivering(true)
+    showActionFeedback('Sending your list…')
+    try {
+      const shared = await saveCurrentCard()
+      const response = await fetch(apiUrl('/api/deliver-card'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accountTokenRef.current}`,
+        },
+        body: JSON.stringify({
+          cardId: shared.id,
+          editKey: cardEditKeyFor(shared.id) || undefined,
+          recipients: ready.map((row) => ({
+            name: row.name,
+            destination: row.destination,
+            method: row.method,
+          })),
+          recipientConsentConfirmed: sendsText ? holidayListConsent : undefined,
+          saveRecipientPhotos: recipientPhotosToSave(),
+        }),
+      })
+      const data = await getApiJson(response, 'Unable to send the list.')
+      if (!response.ok) {
+        if (data.code === 'credits') rememberChargedCredits(data.creditBalance, 0)
+        throw new Error(data.error || 'Unable to send the list.')
+      }
+      const deliveredCount = typeof data.deliveredCount === 'number' ? data.deliveredCount : ready.length
+      const chargedCredits =
+        typeof data.creditCost === 'number' && Number.isFinite(data.creditCost)
+          ? data.creditCost
+          : getSendCreditCost(deliveredCount)
+      if (deliveredCount > 0) {
+        trackLanding('card_sent')
+        trackFunnelConversion('card_sent', shared.id)
+      }
+      rememberChargedCredits(data.creditBalance, chargedCredits)
+      setHasSentCurrentCard(true)
+      setHolidayListNotice(data.message || `Card sent to ${deliveredCount} people.`)
+      setHolidayListPreviewId('')
+    } catch (caughtError) {
+      setHolidayListNotice(caughtError instanceof Error ? caughtError.message : 'Unable to send the list.')
     } finally {
       setIsDelivering(false)
       clearActionFeedback()
@@ -11920,7 +12223,11 @@ function App() {
                 <ul>
                   <li>You start with 2 credits on this device.</li>
                   <li>Sign in with your mobile number to get 2 more and keep credits across devices.</li>
-                  <li>Sending a card uses 3 credits (2 more for each extra recipient).</li>
+                  <li>
+                    {holidaySpecialActive()
+                      ? 'Through January 1, sending is 1 credit a person.'
+                      : 'Sending a card uses 3 credits (2 more for each extra recipient). A list of 5 or more is 2 credits a person, and 25 or more is 1 credit a person.'}
+                  </li>
                   <li>Cover changes and AI text changes use 1 credit each.</li>
                   <li>
                     Mailing a printed card is ${printCardPriceUsd} and uses {printCardCreditCost} credits from your
@@ -15972,8 +16279,14 @@ function App() {
               )}
               {showSendActions && !isRecipientView && !postSendPrintOpen && !(printOnlyFromLink && printOrderStep !== 'closed') && <form
                 ref={deliveryFormRef}
-                className={`delivery-panel${compactFirstSend ? ' is-first-send' : ''}${afterSendChoice ? ' is-after-send' : ''}`}
-                onSubmit={deliverCard}
+                className={`delivery-panel${holidayListOpen ? ' holiday-list-panel' : ''}${compactFirstSend ? ' is-first-send' : ''}${afterSendChoice ? ' is-after-send' : ''}`}
+                onSubmit={(event) => {
+                  if (holidayListOpen || printOrderStep !== 'closed') {
+                    event.preventDefault()
+                    return
+                  }
+                  void deliverCard(event)
+                }}
               >
                 {afterSendChoice ? (
                   <div className="after-send-offers">
@@ -15990,7 +16303,9 @@ function App() {
                     {credits < printCardCreditCost && (
                       <p className="field-help">
                         $5 adds 10 credits.
-                        <span className="after-send-pack">Another send uses 3.</span>
+                        <span className="after-send-pack">
+                          Another send uses {getSendCreditCost(1)}.
+                        </span>
                         <span className="after-send-pack">A printed card uses 10.</span>
                       </p>
                     )}
@@ -16003,11 +16318,15 @@ function App() {
                 </div>
                 <div className="mode-toggle delivery-methods choice-radios" role="radiogroup" aria-label="Delivery method">
                   <button
-                    className={deliveryMethod === 'email' ? 'is-selected' : ''}
+                    className={!holidayListOpen && printOrderStep === 'closed' && deliveryMethod === 'email' ? 'is-selected' : ''}
                     type="button"
                     role="radio"
-                    aria-checked={deliveryMethod === 'email'}
+                    aria-checked={!holidayListOpen && printOrderStep === 'closed' && deliveryMethod === 'email'}
                     onClick={() => {
+                      pendingListSendAfterAuthRef.current = false
+                      setHolidayListOpen(false)
+                      setHolidayListPreviewId('')
+                      setPrintOrderStep('closed')
                       setDeliveryMethod('email')
                       resetDeliveryDestinations()
                       setShowSenderCopyField(false)
@@ -16020,11 +16339,15 @@ function App() {
                     Email
                   </button>
                   <button
-                    className={deliveryMethod === 'text' ? 'is-selected' : ''}
+                    className={!holidayListOpen && printOrderStep === 'closed' && deliveryMethod === 'text' ? 'is-selected' : ''}
                     type="button"
                     role="radio"
-                    aria-checked={deliveryMethod === 'text'}
+                    aria-checked={!holidayListOpen && printOrderStep === 'closed' && deliveryMethod === 'text'}
                     onClick={() => {
+                      pendingListSendAfterAuthRef.current = false
+                      setHolidayListOpen(false)
+                      setHolidayListPreviewId('')
+                      setPrintOrderStep('closed')
                       setDeliveryMethod('text')
                       resetDeliveryDestinations()
                       setShowSenderCopyField(false)
@@ -16036,8 +16359,37 @@ function App() {
                   >
                     Text
                   </button>
+                  <button
+                    className={holidayListOpen ? 'is-selected' : ''}
+                    type="button"
+                    role="radio"
+                    aria-checked={holidayListOpen}
+                    onClick={() => {
+                      pendingSendAfterAuthRef.current = false
+                      setPrintOrderStep('closed')
+                      setDeliveryNotice('')
+                      setHolidayListNotice('')
+                      setHolidayListOpen(true)
+                    }}
+                  >
+                    List
+                  </button>
+                  <button
+                    className={!holidayListOpen && printOrderStep !== 'closed' ? 'is-selected' : ''}
+                    type="button"
+                    role="radio"
+                    aria-checked={!holidayListOpen && printOrderStep !== 'closed'}
+                    onClick={() => {
+                      pendingListSendAfterAuthRef.current = false
+                      setHolidayListOpen(false)
+                      setHolidayListPreviewId('')
+                      openPrintOrder()
+                    }}
+                  >
+                    Mail
+                  </button>
                 </div>
-                {compactFirstSend && (
+                {compactFirstSend && !holidayListOpen && printOrderStep === 'closed' && (
                   <button
                     className="text-action-link delivery-more-options"
                     type="button"
@@ -16046,6 +16398,212 @@ function App() {
                     More ways to send
                   </button>
                 )}
+                {holidayListOpen && (
+                  <div className="holiday-list-body">
+                    {holidaySpecialActive() && (
+                      <p className="holiday-price-banner">
+                        <span className="holiday-price-icon" aria-hidden="true">🎄</span>
+                        <span>Holiday price through January 1: 1 credit a person, about 50 cents.</span>
+                      </p>
+                    )}
+                    {(holidayListImportOpen || !holidayListDraft.trim()) && (
+                      <>
+                        <p className="field-help">Paste one person per line, or choose a file.</p>
+                        <label className="holiday-list-paste">
+                          <textarea
+                            value={holidayListDraft}
+                            onChange={(event) => {
+                              setHolidayListDraft(event.target.value)
+                              setHolidayListRemoved([])
+                              setHolidayListFlipped([])
+                              setHolidayListPreviewId('')
+                              setHolidayListNotice('')
+                            }}
+                            rows={6}
+                            placeholder={'Pat, pat@example.com\nMom 925-555-0101\nThe Garcias, garcia@example.com'}
+                          />
+                        </label>
+                        <label className="holiday-list-file">
+                          <input
+                            type="file"
+                            accept=".txt,.csv,.tsv,.rtf,.text,.vcf,.xlsx,.xls,.ods,.docx"
+                            onChange={(event) => {
+                              const file = event.target.files?.[0]
+                              event.target.value = ''
+                              if (!file) return
+                              void file.arrayBuffer().then(async (buffer) => {
+                                const result = await readHolidayListBytes(buffer, file.name)
+                                if ('error' in result && result.error) {
+                                  setHolidayListNotice(result.error)
+                                  return
+                                }
+                                applyHolidayListText('text' in result ? result.text : '', true)
+                              }).catch(() => {
+                                setHolidayListNotice('That file could not be read. Paste the list, or save it as Excel or CSV.')
+                              })
+                            }}
+                          />
+                          <span>Or choose a file</span>
+                        </label>
+                        {!holidayListSheetOpen && !holidayListSheetUrl.trim() ? (
+                          <button className="text-action-link" type="button" onClick={() => setHolidayListSheetOpen(true)}>
+                            Use a Google Sheets link
+                          </button>
+                        ) : (
+                          <label className="holiday-list-sheet">
+                            <span>Google Sheets link</span>
+                            <span className="holiday-list-sheet-row">
+                              <input
+                                type="url"
+                                inputMode="url"
+                                value={holidayListSheetUrl}
+                                placeholder="https://docs.google.com/spreadsheets/…"
+                                onChange={(event) => {
+                                  setHolidayListSheetUrl(event.target.value)
+                                  setHolidayListNotice('')
+                                }}
+                              />
+                              {holidayListSheetUrl.trim() && (
+                                <button
+                                  className="secondary-button"
+                                  type="button"
+                                  disabled={holidayListSheetBusy}
+                                  onClick={() => void readHolidayListSheet()}
+                                >
+                                  {holidayListSheetBusy ? 'Reading the sheet…' : 'Read the sheet'}
+                                </button>
+                              )}
+                            </span>
+                          </label>
+                        )}
+                      </>
+                    )}
+                    {holidayListDraft.trim() && !holidayListImportOpen && (
+                      <button className="text-action-link" type="button" onClick={() => setHolidayListImportOpen(true)}>
+                        Change the list
+                      </button>
+                    )}
+                    {holidayListRows.length > 0 && (
+                      <ul className="holiday-list-rows">
+                        {holidayListRows.map((row) => (
+                          <li key={row.id} className={row.ok ? '' : 'is-problem'}>
+                            <span>
+                              {row.name || 'No name'}
+                              {row.destination
+                                ? ` · ${row.method === 'text' ? formatListPhone(row.destination) : row.destination}`
+                                : ''}
+                              {row.problem ? ` · ${row.problem}` : ''}
+                            </span>
+                            <span className="holiday-list-row-actions">
+                              {row.ok && (
+                                <button className="text-action-link" type="button" onClick={() => previewHolidayPerson(row.id)}>
+                                  Preview
+                                </button>
+                              )}
+                              {row.ok && row.alternateDestination && (
+                                <button
+                                  className="text-action-link"
+                                  type="button"
+                                  onClick={() =>
+                                    setHolidayListFlipped((current) =>
+                                      current.includes(row.id)
+                                        ? current.filter((id) => id !== row.id)
+                                        : [...current, row.id],
+                                    )
+                                  }
+                                >
+                                  Use {row.alternateMethod === 'text' ? 'text' : 'email'} instead
+                                </button>
+                              )}
+                              <button
+                                className="text-action-link"
+                                type="button"
+                                onClick={() => setHolidayListRemoved((current) => [...current, row.id])}
+                              >
+                                Remove
+                              </button>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {readyHolidayRows(holidayListRows).some((row) => row.method === 'text') && (
+                      <label className="sms-consent holiday-list-consent">
+                        <input
+                          type="checkbox"
+                          checked={holidayListConsent}
+                          onChange={(event) => setHolidayListConsent(event.target.checked)}
+                        />
+                        <span>I can text the mobile numbers on this list.</span>
+                      </label>
+                    )}
+                    {(() => {
+                      const listAlert = holidayListNotice || deliveryNotice || holidayListBlocker?.message || ''
+                      if (!listAlert) return null
+                      const blocker = holidayListNotice || deliveryNotice ? null : holidayListBlocker
+                      return (
+                        <div className="send-alert" role="alert">
+                          <span>{listAlert}</span>
+                          {blocker?.kind === 'list' && !holidayListImportOpen && (
+                            <button className="text-action-link" type="button" onClick={() => setHolidayListImportOpen(true)}>
+                              Change the list
+                            </button>
+                          )}
+                          {blocker?.kind === 'signin' && !sendAuthOpen && (
+                            <button
+                              className="text-action-link"
+                              type="button"
+                              onClick={() => {
+                                pendingListSendAfterAuthRef.current = true
+                                setSendAuthOpen(true)
+                                window.setTimeout(() => {
+                                  const field = document.querySelector<HTMLInputElement>('.holiday-list-panel .account-gate input')
+                                  field?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                                  field?.focus()
+                                }, 60)
+                              }}
+                            >
+                              Confirm your number
+                            </button>
+                          )}
+                          {blocker?.kind === 'credits' && (
+                            <button className="text-action-link" type="button" onClick={openCreditPurchase}>
+                              Buy more credits
+                            </button>
+                          )}
+                          {blocker?.kind === 'inside' && (
+                            <button
+                              className="text-action-link"
+                              type="button"
+                              onClick={() => {
+                                setStep('inside')
+                                previewPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                              }}
+                            >
+                              Look inside
+                            </button>
+                          )}
+                        </div>
+                      )
+                    })()}
+                    {holidayListBlocker?.kind === 'signin' && renderSendAccountGate()}
+                    <div className="holiday-list-actions">
+                      <button
+                        className={holidayListCanSend || isDelivering ? 'primary-button' : 'secondary-button'}
+                        type="button"
+                        disabled={!holidayListCanSend || isDelivering}
+                        aria-busy={isDelivering}
+                        onClick={() => void sendHolidayList()}
+                      >
+                        {isDelivering
+                          ? 'Sending your list…'
+                          : `Send to ${holidayListReadyCount} · ${holidayListSendCost} credits`}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {!holidayListOpen && printOrderStep === 'closed' && (
+                <>
                 <div className="delivery-recipients">
                   {deliveryDestinations.map((destination, index) => {
                     if (compactFirstSend && index > 0) {
@@ -16405,92 +16963,7 @@ function App() {
                     ✓ Phone confirmed: {formatPhoneNumberDisplay(accountSession.phoneE164).replace(/^\+1 /, '')}
                   </p>
                 ) : null}
-                {!accountSession && sendAuthOpen && (
-                  <div className="account-gate">
-                    <span className="field-title">Confirm your number to send</span>
-                    {accountCodeSentTo ? (
-                      <>
-                        <p className="field-help">
-                          We texted a code to <strong>{accountCodeSentTo}</strong>.
-                        </p>
-                        <label>
-                          Text code
-                          <input
-                            inputMode="numeric"
-                            autoComplete="one-time-code"
-                            maxLength={6}
-                            value={accountCode}
-                            onChange={(event) => setAccountCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                            placeholder="6-digit code"
-                          />
-                        </label>
-                        {(isVerifyingAccountCode || accountCodeReady) && (
-                          <button
-                            className="primary-button"
-                            type="button"
-                            disabled={isVerifyingAccountCode}
-                            aria-busy={isVerifyingAccountCode}
-                            onClick={() => void verifyAccountCode()}
-                          >
-                            {isVerifyingAccountCode ? 'Checking...' : 'Confirm and send'}
-                          </button>
-                        )}
-                        <p className="account-gate-links">
-                          <button
-                            className="text-action-link"
-                            type="button"
-                            disabled={isSendingAccountCode}
-                            aria-busy={isSendingAccountCode}
-                            onClick={() => void requestAccountCode()}
-                          >
-                            {isSendingAccountCode ? 'Sending...' : 'Resend code'}
-                          </button>
-                          <span aria-hidden="true">·</span>
-                          <button
-                            className="text-action-link"
-                            type="button"
-                            onClick={() => {
-                              setAccountCodeSentTo('')
-                              setAccountCode('')
-                              setDeliveryNotice('')
-                              focusFieldAfterRender('.account-gate input[type="tel"]')
-                            }}
-                          >
-                            Use a different number
-                          </button>
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <label>
-                          Mobile number
-                          <input
-                            type="tel"
-                            inputMode="tel"
-                            autoComplete="tel"
-                            value={accountPhone}
-                            onChange={(event) => {
-                              setAccountPhone(event.target.value)
-                              if (event.target.value.trim()) trackLanding('confirm_opened')
-                            }}
-                            placeholder="(925) 555-1234"
-                          />
-                        </label>
-                        {(isSendingAccountCode || accountPhoneReady) && (
-                          <button
-                            className="primary-button"
-                            type="button"
-                            disabled={isSendingAccountCode}
-                            aria-busy={isSendingAccountCode}
-                            onClick={() => void requestAccountCode()}
-                          >
-                            {isSendingAccountCode ? 'Sending code...' : 'Text me a code'}
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
+                {renderSendAccountGate()}
                 {!sendAuthOpen && (sendReady || isDelivering) && (
                 <div className="credit-action-block">
                   {hasSentCurrentCard && lastSentNotice && sentButtonLabel?.key !== 'deliver' && !isDelivering && (
@@ -16545,6 +17018,8 @@ function App() {
                   </button>
                   {!compactFirstSend && renderCreditsLeft()}
                 </div>
+                )}
+                </>
                 )}
                 </>
                 )}
@@ -16648,30 +17123,9 @@ function App() {
                   </div>
                 )}
               </form>}
-              {showSendActions && !isRecipientView && !showEditor && !afterSendChoice && (!firstSendLayout || showMoreSendOptions) && !(showAnotherSend && printOrderStep === 'closed') && (
+              {showSendActions && !isRecipientView && !showEditor && !afterSendChoice && printOrderStep !== 'closed' && (
                 <section className="print-order-panel" aria-label="Mail a printed card">
-                  {hasSentCurrentCard && printOrderStep !== 'closed' && renderAfterSendToggle()}
-                  {printOrderStep === 'closed' ? (
-                    <div className="print-order-intro">
-                      <div className="credit-action-block">
-                        {sentButtonLabel?.key === 'print' ? (
-                          <span className="print-order-sent" role="status">
-                            {sentButtonLabel.label}
-                          </span>
-                        ) : (
-                          <button className="text-action-link" type="button" onClick={openPrintOrder}>
-                            Mail a printed card · ${printCardPriceUsd}
-                          </button>
-                        )}
-                        {renderCreditsLeft()}
-                      </div>
-                      <p>
-                        Just ${printCardPriceUsd}, shipping included. Uses {printCardCreditCost} credits from your
-                        balance. Your card will be mailed out the next business day via USPS regular mail, from Northern
-                        California. Once mailed, it&apos;ll take 3 to 7 business days for delivery.
-                      </p>
-                    </div>
-                  ) : null}
+                  {hasSentCurrentCard && renderAfterSendToggle()}
 
                   {printOrderStep === 'ship-to' && (
                     <form className="print-order-form" onSubmit={submitPrintShipTo}>

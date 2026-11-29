@@ -95,6 +95,7 @@ import {
   listCoverRevisions,
 } from './cover-revisions.js'
 import { buildCoverContextBlock } from './cover-lettering.js'
+import { deliveryOpenName, googleSheetExportUrl, HOLIDAY_LIST_MAX, sendCreditCostForCount } from './holiday-list.js'
 
 const defaultAllowedOrigins =
   'http://localhost:5173,http://127.0.0.1:5173,https://card-genie.com,https://www.card-genie.com'
@@ -1217,7 +1218,9 @@ const buildSharePreviewHtml = (record, request, env) => {
   const { title, description } = buildSharePreviewCopy(record)
   const appUrl = `${getPublicAppUrl(request, env)}/?card=${encodeURIComponent(record.id)}`
   const openToken = String(new URL(request.url).searchParams.get('r') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 40)
-  const openUrl = openToken ? `${appUrl}&r=${openToken}` : appUrl
+  const toName = String(new URL(request.url).searchParams.get('to') || '').trim().slice(0, 80)
+  const toQuery = toName ? `&to=${encodeURIComponent(toName)}` : ''
+  const openUrl = `${appUrl}${openToken ? `&r=${openToken}` : ''}${toQuery}`
   const imageUrl = `${getShareBaseUrl(request, env)}/c/${encodeURIComponent(record.id)}/cover`
   const safeTitle = escapeHtml(title)
   const safeDescription = escapeHtml(description)
@@ -1709,8 +1712,10 @@ const buildCoverThumbnailHtml = (coverUrl, alt = 'Card cover', href = '') => {
         </p>`
 }
 
-const buildDeliveryCopy = (record, shareUrl, coverUrl) => {
-  const recipientFirstName = (record.details.recipientName || '').trim().split(/\s+/).filter(Boolean)[0] || ''
+const buildDeliveryCopy = (record, shareUrl, coverUrl, recipientName = '') => {
+  const override = String(recipientName || '').trim()
+  const recipientFirstName =
+    override || (record.details.recipientName || '').trim().split(/\s+/).filter(Boolean)[0] || ''
   const sender = record.signature || record.details.senderName || 'Someone special'
   const occasion = record.details.occasion || 'card'
   const openLine = recipientFirstName
@@ -3360,12 +3365,18 @@ const publicDeliveryError = (error, method = 'email') => {
     return 'Email delivery is temporarily unavailable. You can still open the shareable card link and send it yourself, or email support@card-genie.com.'
   }
 
-  if (/twilio/i.test(message)) {
-    return 'Text delivery is temporarily unavailable. You can still open the shareable card link and send it yourself, or email support@card-genie.com.'
-  }
-
   if (/not configured/i.test(message)) {
     return message
+  }
+
+  if (/twilio/i.test(message)) {
+    if (/21608|unverified/i.test(message)) {
+      return 'That mobile number is not verified for texts from this account. Use a verified number, or send by email.'
+    }
+    if (/21610|unsubscribed|opted out/i.test(message)) {
+      return 'That number has opted out of Card Genie texts.'
+    }
+    return 'Text delivery is temporarily unavailable. You can still open the shareable card link and send it yourself, or email support@card-genie.com.'
   }
 
   return message || (method === 'email' ? 'Unable to deliver the card by email.' : 'Unable to deliver the card by text.')
@@ -5498,6 +5509,38 @@ const collectDeliveryDestinations = ({ destination, destinations }) => {
   return single ? [single] : []
 }
 
+const handleHolidayListSheet = async (request, env) => {
+  const body = await readJson(request)
+  const exportUrl = googleSheetExportUrl(body?.url)
+  if (!exportUrl) {
+    return jsonResponse(request, env, { error: 'Paste a Google Sheets link.' }, 400)
+  }
+  try {
+    const response = await fetch(exportUrl, { redirect: 'follow' })
+    const text = await response.text()
+    const head = text.slice(0, 400).toLowerCase()
+    if (!response.ok || head.includes('<!doctype html') || head.includes('<html')) {
+      return jsonResponse(
+        request,
+        env,
+        { error: 'Card Genie could not read that sheet. Share it so anyone with the link can view, or download it as Excel or CSV.' },
+        400,
+      )
+    }
+    if (text.length > 500000) {
+      return jsonResponse(request, env, { error: 'That sheet is too large. Download a CSV of the list instead.' }, 400)
+    }
+    return jsonResponse(request, env, { text })
+  } catch {
+    return jsonResponse(
+      request,
+      env,
+      { error: 'Card Genie could not read that sheet. Share it so anyone with the link can view, or download it as Excel or CSV.' },
+      400,
+    )
+  }
+}
+
 const handleDeliverCard = async (request, env) => {
   const session = await getAccountSession(env, readAccountToken(request))
   if (!session) {
@@ -5514,6 +5557,7 @@ const handleDeliverCard = async (request, env) => {
     method,
     destination,
     destinations,
+    recipients,
     recipientConsentConfirmed,
     senderCopyEmail: rawSenderCopyEmail,
     saveRecipientPhotos,
@@ -5521,7 +5565,18 @@ const handleDeliverCard = async (request, env) => {
   } = (await readJson(request)) || {}
   const pendingRecipientPhotos = Array.isArray(saveRecipientPhotos) ? saveRecipientPhotos : []
   const record = await getCardRecord(env, cardId)
-  const destinationList = collectDeliveryDestinations({ destination, destinations })
+  const listRecipients = Array.isArray(recipients)
+    ? recipients
+        .map((entry) => ({
+          name: String(entry?.name || '').trim().slice(0, 80),
+          destination: String(entry?.destination || '').trim(),
+          method: entry?.method === 'text' ? 'text' : entry?.method === 'email' ? 'email' : '',
+        }))
+        .filter((entry) => entry.destination && entry.method)
+    : []
+  const destinationList = listRecipients.length
+    ? listRecipients.map((entry) => entry.destination)
+    : collectDeliveryDestinations({ destination, destinations })
   const senderCopyEmail = rawSenderCopyEmail?.trim()
 
   if (!record) {
@@ -5532,7 +5587,7 @@ const handleDeliverCard = async (request, env) => {
     return cardOwnershipError(request, env)
   }
 
-  if (!['email', 'text'].includes(method)) {
+  if (!listRecipients.length && !['email', 'text'].includes(method)) {
     return jsonResponse(request, env, { error: 'Choose email or text delivery.' }, 400)
   }
 
@@ -5545,25 +5600,24 @@ const handleDeliverCard = async (request, env) => {
     )
   }
 
-  if (destinationList.length > MAX_DELIVERY_RECIPIENTS) {
+  const recipientCap = listRecipients.length ? HOLIDAY_LIST_MAX : MAX_DELIVERY_RECIPIENTS
+  if (destinationList.length > recipientCap) {
     return jsonResponse(
       request,
       env,
-      { error: `You can send to up to ${MAX_DELIVERY_RECIPIENTS} recipients at a time.` },
+      { error: `You can send to up to ${recipientCap} recipients at a time.` },
       400,
     )
   }
 
-  if (method === 'text' && recipientConsentConfirmed !== true) {
-    return jsonResponse(
-      request,
-      env,
-      { error: 'Check the box to send this card by text.' },
-      400,
-    )
+  const needsText = listRecipients.length
+    ? listRecipients.some((entry) => entry.method === 'text')
+    : method === 'text'
+  if (needsText && recipientConsentConfirmed !== true) {
+    return jsonResponse(request, env, { error: 'Check the box to send this card by text.' }, 400)
   }
 
-  if (method === 'text' && !textSenderName(record)) {
+  if (needsText && !textSenderName(record)) {
     return jsonResponse(request, env, { error: 'Add your name so they know who sent the card.' }, 400)
   }
 
@@ -5592,6 +5646,7 @@ const handleDeliverCard = async (request, env) => {
       record,
       method,
       destinationList,
+      deliveries: listRecipients,
       senderCopyEmail,
       recipientPhotos: pendingRecipientPhotos,
     })
@@ -5656,23 +5711,36 @@ const handleDeliverCard = async (request, env) => {
 
 const withOpenToken = (shareUrl, token) => (token ? `${shareUrl}?r=${encodeURIComponent(token)}` : shareUrl)
 
+const withDeliveryLink = (shareUrl, token, name = '') => {
+  const url = new URL(shareUrl)
+  if (token) url.searchParams.set('r', token)
+  const trimmed = String(name || '').trim().slice(0, 80)
+  if (trimmed) url.searchParams.set('to', trimmed)
+  return url.toString()
+}
+
 /** Sends one card to each recipient (and the sender's copy once), recording deliveries. Shared by send-now and scheduled sends. */
-const runCardDelivery = async (request, env, { session, record, method, destinationList, senderCopyEmail, recipientPhotos }) => {
+const runCardDelivery = async (request, env, { session, record, method, destinationList, deliveries, senderCopyEmail, recipientPhotos }) => {
   const cardId = record.id
   let pendingRecipientPhotos = Array.isArray(recipientPhotos) ? recipientPhotos : []
   const shareUrl = getShareUrl(request, env, record.id)
   const coverUrl = getEmailCoverUrl(request, env, record.id)
+  const queue = Array.isArray(deliveries) && deliveries.length
+    ? deliveries
+    : (destinationList || []).map((destination) => ({ name: '', destination, method }))
   const results = []
   const seen = new Set()
   let senderCopyDeliveredTo = null
   let senderCopyPending = Boolean(senderCopyEmail)
 
-  for (const rawDestination of destinationList) {
+  for (const entry of queue) {
+    const rawDestination = entry.destination
+    const entryMethod = entry.method === 'text' ? 'text' : 'email'
     let normalizedDestination = ''
 
     try {
       normalizedDestination =
-        method === 'email' ? normalizeEmailAddress(rawDestination) : normalizePhoneNumber(rawDestination)
+        entryMethod === 'email' ? normalizeEmailAddress(rawDestination) : normalizePhoneNumber(rawDestination)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Invalid recipient.'
       results.push({ destination: rawDestination, status: 'failed', error: message })
@@ -5686,12 +5754,13 @@ const runCardDelivery = async (request, env, { session, record, method, destinat
 
     try {
       const openToken = createDeliveryOpenToken()
-      let copy = buildDeliveryCopy(record, withOpenToken(shareUrl, openToken), coverUrl)
-      if (method === 'text' && !(await hasReceivedCardText(env, normalizedDestination))) {
+      const recipientLink = withDeliveryLink(shareUrl, openToken, entry.name)
+      let copy = buildDeliveryCopy(record, recipientLink, coverUrl, deliveryOpenName(entry.name))
+      if (entryMethod === 'text' && !(await hasReceivedCardText(env, normalizedDestination))) {
         copy = { ...copy, text: `${SMS_WELCOME_PREFIX} ${copy.text}` }
       }
       const deliveredTo =
-        method === 'email'
+        entryMethod === 'email'
           ? await sendEmailDelivery({ env, to: normalizedDestination, copy })
           : await sendTextDelivery({ env, to: normalizedDestination, copy })
 
@@ -5727,7 +5796,7 @@ const runCardDelivery = async (request, env, { session, record, method, destinat
           userId: session.userId,
           phoneE164: session.phoneE164,
           record,
-          method,
+          method: entryMethod,
           destination: deliveredTo,
           senderCopyEmail: copyForRecord,
           openToken,
@@ -5740,10 +5809,12 @@ const runCardDelivery = async (request, env, { session, record, method, destinat
       try {
         await upsertRecipientFromCard(env, {
           userId: session.userId,
-          details: recipientDetailsFor(record),
+          details: entry.name
+            ? { ...recipientDetailsFor(record), recipientName: entry.name }
+            : recipientDetailsFor(record),
           cardId: record.id,
-          email: method === 'email' ? deliveredTo : '',
-          phoneE164: method === 'text' ? deliveredTo : '',
+          email: entryMethod === 'email' ? deliveredTo : '',
+          phoneE164: entryMethod === 'text' ? deliveredTo : '',
           photos: pendingRecipientPhotos,
         })
         pendingRecipientPhotos = []
@@ -5757,14 +5828,14 @@ const runCardDelivery = async (request, env, { session, record, method, destinat
       const isValidationError =
         /email|cellphone|phone|@|period|\.com|digits|incomplete|spaces/i.test(rawMessage) &&
         !/SendGrid|Postmark|Twilio|configured/i.test(rawMessage)
-      const publicError = isValidationError ? rawMessage : publicDeliveryError(error, method)
+      const publicError = isValidationError ? rawMessage : publicDeliveryError(error, entryMethod)
 
       if (!isValidationError) {
         try {
           await recordFailedDelivery(env, {
             userId: session.userId,
             cardId,
-            method,
+            method: entryMethod,
             destination: normalizedDestination || rawDestination,
             error,
           })
@@ -5839,10 +5910,7 @@ const SCHEDULED_SEND_MIN_LEAD_MS = 14 * 60 * 1000
 const SCHEDULED_SEND_MAX_LEAD_MS = 366 * 24 * 60 * 60 * 1000
 const SCHEDULED_SEND_MAX_ATTEMPTS = 3
 
-const getSendCreditCost = (recipientCount) => {
-  const count = Math.max(1, Math.floor(Number(recipientCount) || 1))
-  return count === 1 ? 3 : Math.max(3, 2 * count)
-}
+const getSendCreditCost = (recipientCount) => sendCreditCostForCount(recipientCount)
 
 const parseScheduledSendAt = (raw) => {
   const at = Date.parse(String(raw || ''))
@@ -9276,6 +9344,10 @@ const handleRequest = async (request, env, ctx) => {
 
   if (request.method === 'GET' && url.pathname === '/api/health') {
     return jsonResponse(request, env, { ok: true })
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/holiday-list-sheet') {
+    return handleHolidayListSheet(request, env)
   }
 
   if (request.method === 'GET' && url.pathname === '/api/landing-experiment') {

@@ -3377,6 +3377,79 @@ textarea:focus {
   justify-self: start;
 }
 
+.holiday-list-panel textarea {
+  width: 100%;
+  min-height: 140px;
+  box-sizing: border-box;
+}
+
+.holiday-list-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.holiday-list-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(143, 208, 201, 0.34);
+}
+
+.holiday-list-rows li.is-problem {
+  color: #8a4b16;
+}
+
+.holiday-list-row-actions,
+.holiday-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.holiday-list-file input {
+  margin-right: 8px;
+}
+
+.holiday-list-file,
+.holiday-list-sheet {
+  display: grid;
+  gap: 6px;
+}
+
+.holiday-list-file-note {
+  display: block;
+  margin-top: 4px;
+}
+
+.holiday-list-sheet-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.holiday-list-sheet-row input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.holiday-list-actions .primary-button,
+.holiday-list-actions .secondary-button {
+  width: min(320px, 100%);
+}
+
+.holiday-list-actions .secondary-button:disabled {
+  opacity: 1;
+  cursor: default;
+  transform: none;
+}
+
 .delivery-panel {
   display: grid;
   gap: 14px;
@@ -3416,8 +3489,43 @@ textarea:focus {
 }
 
 .delivery-methods {
-  max-width: min(360px, 100%);
+  max-width: none;
   min-width: 0;
+}
+
+.holiday-price-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: #f3faf6;
+  border: 1px solid rgba(63, 155, 145, 0.55);
+  color: var(--gcu-ink);
+  font-weight: 750;
+}
+
+.holiday-price-icon {
+  flex: none;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.send-alert {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #fff4f0;
+  border: 1px solid #e36a4a;
+  color: #9d2b16;
+  font-weight: 750;
+}
+
+.send-alert .text-action-link {
+  display: block;
+  margin-top: 6px;
+  color: #9d2b16;
 }
 
 .delivery-recipients {

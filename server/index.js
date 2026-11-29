@@ -9,6 +9,8 @@ import {
   listCoverRevisions,
 } from '../worker/cover-revisions.js'
 import { buildCoverContextBlock } from '../worker/cover-lettering.js'
+import { deliveryOpenName, HOLIDAY_LIST_MAX } from '../worker/holiday-list.js'
+import { googleSheetExportUrl } from '../worker/holiday-list-files.js'
 
 const COVER_IMAGE_SIZE = '1056x1472'
 const COVER_IMAGE_WIDTH = 1056
@@ -98,6 +100,34 @@ app.use(express.json({ limit: '25mb' }))
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true })
+})
+
+app.post('/api/holiday-list-sheet', async (req, res) => {
+  const exportUrl = googleSheetExportUrl(req.body?.url)
+  if (!exportUrl) {
+    res.status(400).json({ error: 'Paste a Google Sheets link.' })
+    return
+  }
+  try {
+    const response = await fetch(exportUrl, { redirect: 'follow' })
+    const text = await response.text()
+    const head = text.slice(0, 400).toLowerCase()
+    if (!response.ok || head.includes('<!doctype html') || head.includes('<html')) {
+      res.status(400).json({
+        error: 'Card Genie could not read that sheet. Share it so anyone with the link can view, or download it as Excel or CSV.',
+      })
+      return
+    }
+    if (text.length > 500000) {
+      res.status(400).json({ error: 'That sheet is too large. Download a CSV of the list instead.' })
+      return
+    }
+    res.json({ text })
+  } catch {
+    res.status(400).json({
+      error: 'Card Genie could not read that sheet. Share it so anyone with the link can view, or download it as Excel or CSV.',
+    })
+  }
 })
 
 app.post('/api/cards', async (req, res) => {
@@ -232,12 +262,19 @@ const publicDeliveryError = (error, method = 'email') => {
     return 'Email delivery is temporarily unavailable. You can still open the shareable card link and send it yourself, or email support@card-genie.com.'
   }
 
-  if (/twilio/i.test(message)) {
-    return 'Text delivery is temporarily unavailable. You can still open the shareable card link and send it yourself, or email support@card-genie.com.'
-  }
-
   if (/not configured/i.test(message)) {
     return message
+  }
+
+  if (/twilio/i.test(message)) {
+    console.error(/21608|unverified/i.test(message) ? 'Text delivery failed. Twilio 21608.' : 'Text delivery failed.')
+    if (/21608|unverified/i.test(message)) {
+      return 'That mobile number is not verified for texts from this account. Use a verified number, or send by email.'
+    }
+    if (/21610|unsubscribed|opted out/i.test(message)) {
+      return 'That number has opted out of Card Genie texts.'
+    }
+    return 'Text delivery is temporarily unavailable. You can still open the shareable card link and send it yourself, or email support@card-genie.com.'
   }
 
   return message || (method === 'email' ? 'Unable to deliver the card by email.' : 'Unable to deliver the card by text.')
@@ -260,11 +297,23 @@ app.post('/api/deliver-card', async (req, res) => {
     method,
     destination,
     destinations,
+    recipients,
     recipientConsentConfirmed,
     senderCopyEmail: rawSenderCopyEmail,
   } = req.body || {}
   const record = cardStore.get(cardId)
-  const destinationList = collectDeliveryDestinations({ destination, destinations })
+  const listRecipients = Array.isArray(recipients)
+    ? recipients
+        .map((entry) => ({
+          name: String(entry?.name || '').trim().slice(0, 80),
+          destination: String(entry?.destination || '').trim(),
+          method: entry?.method === 'text' ? 'text' : entry?.method === 'email' ? 'email' : '',
+        }))
+        .filter((entry) => entry.destination && entry.method)
+    : []
+  const destinationList = listRecipients.length
+    ? listRecipients.map((entry) => entry.destination)
+    : collectDeliveryDestinations({ destination, destinations })
   const senderCopyEmail = rawSenderCopyEmail?.trim()
 
   if (!record) {
@@ -273,7 +322,7 @@ app.post('/api/deliver-card', async (req, res) => {
     })
   }
 
-  if (!['email', 'text'].includes(method)) {
+  if (!listRecipients.length && !['email', 'text'].includes(method)) {
     return res.status(400).json({
       error: 'Choose email or text delivery.',
     })
@@ -285,30 +334,37 @@ app.post('/api/deliver-card', async (req, res) => {
     })
   }
 
-  if (destinationList.length > MAX_DELIVERY_RECIPIENTS) {
+  if (destinationList.length > (listRecipients.length ? HOLIDAY_LIST_MAX : MAX_DELIVERY_RECIPIENTS)) {
     return res.status(400).json({
-      error: `You can send to up to ${MAX_DELIVERY_RECIPIENTS} recipients at a time.`,
+      error: `You can send to up to ${listRecipients.length ? HOLIDAY_LIST_MAX : MAX_DELIVERY_RECIPIENTS} recipients at a time.`,
     })
   }
 
-  if (method === 'text' && recipientConsentConfirmed !== true) {
+  const needsTextConsent = listRecipients.length
+    ? listRecipients.some((entry) => entry.method === 'text')
+    : method === 'text'
+  if (needsTextConsent && recipientConsentConfirmed !== true) {
     return res.status(400).json({ error: 'Check the box to send this card by text.' })
   }
 
   const shareUrl = getShareUrl(req, record.id)
   const coverUrl = getEmailCoverUrl(req, record.id)
-  const copy = buildDeliveryCopy(record, shareUrl, coverUrl)
+  const deliveries = listRecipients.length
+    ? listRecipients
+    : destinationList.map((entry) => ({ name: '', destination: entry, method }))
   const results = []
   const seen = new Set()
   let senderCopyDeliveredTo = null
   let senderCopyPending = Boolean(senderCopyEmail)
 
-  for (const rawDestination of destinationList) {
+  for (const entry of deliveries) {
+    const rawDestination = entry.destination
+    const entryMethod = entry.method === 'text' ? 'text' : 'email'
     let normalizedDestination = ''
 
     try {
       normalizedDestination =
-        method === 'email' ? normalizeEmailAddress(rawDestination) : normalizePhoneNumber(rawDestination)
+        entryMethod === 'email' ? normalizeEmailAddress(rawDestination) : normalizePhoneNumber(rawDestination)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Invalid recipient.'
       results.push({ destination: rawDestination, status: 'failed', error: message })
@@ -320,9 +376,14 @@ app.post('/api/deliver-card', async (req, res) => {
     }
     seen.add(normalizedDestination)
 
+    const recipientUrl = entry.name
+      ? `${getPublicAppUrl(req)}/?card=${encodeURIComponent(record.id)}&to=${encodeURIComponent(entry.name)}`
+      : shareUrl
+    const copy = buildDeliveryCopy(record, recipientUrl, coverUrl, deliveryOpenName(entry.name))
+
     try {
       const deliveredTo =
-        method === 'email'
+        entryMethod === 'email'
           ? await sendEmailDelivery({ to: normalizedDestination, copy })
           : await sendTextDelivery({ to: normalizedDestination, copy })
 
@@ -349,7 +410,7 @@ app.post('/api/deliver-card', async (req, res) => {
       results.push({
         destination: normalizedDestination || rawDestination,
         status: 'failed',
-        error: isValidationError ? rawMessage : publicDeliveryError(error, method),
+        error: isValidationError ? rawMessage : publicDeliveryError(error, entryMethod),
       })
     }
   }
@@ -1844,8 +1905,11 @@ const buildCoverThumbnailHtml = (coverUrl, alt = 'Card cover') => `
           />
         </p>`
 
-const buildDeliveryCopy = (record, shareUrl, coverUrl) => {
-  const recipientFirstName = (record.details.recipientName || '').trim().split(/\s+/).filter(Boolean)[0] || ''
+const buildDeliveryCopy = (record, shareUrl, coverUrl, recipientName = '') => {
+  const recipientFirstName =
+    String(recipientName || '').trim() ||
+    (record.details.recipientName || '').trim().split(/\s+/).filter(Boolean)[0] ||
+    ''
   const sender = record.signature || record.details.senderName || 'Someone special'
   const occasion = record.details.occasion || 'card'
   const openLine = recipientFirstName
