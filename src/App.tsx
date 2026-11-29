@@ -9008,7 +9008,11 @@ function App() {
     setHasSentCurrentCard(false)
     setHasPrintedCurrentCard(false)
     setShowCompletionNote(true)
-    setCreditNotice('Creating a card is free. Sending uses 3 credits.')
+    setCreditNotice(
+      holidaySpecialActive()
+        ? 'Creating a card is free. Through January 1, sending is 1 credit a person.'
+        : 'Creating a card is free. Sending uses 3 credits.',
+    )
     window.setTimeout(() => setShowCompletionNote(false), 6000)
     clearStoredGenerationJob()
     clearActionFeedback()
