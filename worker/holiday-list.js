@@ -22,7 +22,7 @@ export const sendCreditCostForCount = (count, now = Date.now()) => {
 
 export const holidayPriceNote = (now = Date.now()) =>
   holidaySpecialActive(now)
-    ? 'Holiday price through January 1: 1 credit a person, about 50 cents.'
+    ? 'Holiday price through January 1 • 1 credit a person, about 50 cents.'
     : '5 to 24 people are 2 credits each. 25 or more are 1 credit each.'
 
 const cleanName = (value = '') =>

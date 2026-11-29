@@ -785,14 +785,18 @@ const buildStyleResemblanceDirection = (imageStyle = '') => {
   return 'The people must be clearly recognizable as the people in the photos, drawn as original greeting-card characters in the selected art style.'
 }
 
+const photoCastLock =
+  'The people in the attached photos are the whole cast, each person once. Do not add a person to fill a gap, balance the group, or make the card feel more like a holiday scene, and do not use a name to invent someone who is not in the photos. Do not add a dog, cat, or any other animal that is not in the photos. A tree, wreath, lights, snow, fireplace, flowers, and a new background are welcome.'
+
 const buildAttachedPhotoGuidance = (hasReferenceImages) => {
   if (!hasReferenceImages) {
     return ''
   }
 
   return `
-The attached photos are likeness references of the actual people and animals for this card.
+The attached photos are the only people allowed on this cover, and the only animals allowed on this cover.
 The people on the cover must clearly resemble them: faces, ages, hair, glasses, facial hair, clothing, and how many people are in the photo.
+${photoCastLock}
 Create original greeting-card artwork in the selected visual style. Do not paste, collage, Polaroid, frame, or print the original photographs onto the card.
 `
 }
@@ -805,9 +809,10 @@ const buildReferenceImageGuidance = (hasReferenceImages, imageStyle = '') => {
   return `
 The attached images are references for original greeting-card characters, not photos to paste onto the card.
 ${buildStyleResemblanceDirection(imageStyle)}
-Match their ages, hair, glasses, clothing, distinctive features, and any pets.
+Match their ages, hair, glasses, clothing, and distinctive features. Include a pet only when that pet is visible in the photos. If the photos show no animal, the cover shows no animal.
 Relationship words such as daughter, son, kids, mom, or dad must not change their ages if the photos show something different. If the photos show adults, draw adults, not children.
-The people and animals from the photos should appear on the cover unless the user asked for a symbolic scene instead.
+The people from the photos should appear on the cover unless the user asked for a symbolic scene instead. An animal appears only when it is in the photos.
+${photoCastLock}
 Do not copy the photographs onto the card as printed pictures, Polaroids, frames, phone screens, or collages.
 If children appear, depict them fully and modestly clothed as they would on a family greeting card. Never depict nudity.
 `
@@ -830,7 +835,8 @@ CHARACTER RESEMBLANCE FROM THE SENDER'S REFERENCE PHOTOS:
 ${likenessBrief}
 
 The selected visual style is "${imageStyle}". ${buildStyleResemblanceDirection(imageStyle)}
-Match faces, age, hair, glasses, facial hair, clothing, distinctive features, and any pets. If the photos show adults, draw adults.
+Match faces, age, hair, glasses, facial hair, clothing, and distinctive features. If the photos show adults, draw adults. Include a pet only when the brief names one. If the brief says there is no animal, do not draw one.
+${photoCastLock}
 Do not paste the original photographs onto the card.
 If children are included, they must be fully and modestly clothed.
 `
@@ -840,7 +846,8 @@ const referenceImageDescriptionPrompt = `These are private family photos for a w
 
 Count the people. For each person, include: approximate age band (child, teen, young adult, adult, or older adult), hair color and style, facial hair, glasses, complexion, distinctive features, clothing color, and general build.
 If several people appear together, describe them left to right.
-For animals, include species, size, coat color, and distinctive markings.
+If no animal is visible, end with "Animals: none." Never invent a person or a pet.
+For animals that are actually visible, include species, size, coat color, and distinctive markings.
 Mention setting only if it should inspire the card.
 
 Be specific about age. If people look like adults, say they are adults, not children.
@@ -1200,7 +1207,7 @@ const buildPeopleOnCoverGuidance = (details, hasReferenceImages = false, refinem
   const castingLine = `Name and relationship context: ${names} Use these names and relationship clues only as soft visual context for age, relationship, and casting when they are obvious. Do not add gender questions, do not stereotype, and do not force a photorealistic person if a symbolic or illustrative scene would work better.`
 
   if (hasReferenceImages) {
-    return castingLine
+    return photoCastLock
   }
 
   if (coverAllowsPeople(details, refinement)) {
@@ -1237,7 +1244,9 @@ Revision mode:
 ${
   imageMode === 'revise'
     ? '- Treat the user refinement as an edit direction, not a request for a brand-new card. Preserve the same overall concept, subject matter, mood, composition, visual style, color palette, and emotional intent as much as possible. Only change the specific things the user requested. If the request is small, keep the result close to the prior concept.'
-    : '- Create a fresh cover concept from the card details and user direction. You may change the composition, subject matter, style, and overall concept if it better satisfies the request.'
+    : hasReferenceImages
+      ? '- Create the cover from the attached photos. You may change the background, decorations, and arrangement. Do not add or remove a person. Do not add an animal that is not in the photos. Do not draw the same person twice.'
+      : '- Create a fresh cover concept from the card details and user direction. You may change the composition, subject matter, style, and overall concept if it better satisfies the request.'
 }
 
 Composition requirements:
@@ -1482,6 +1491,41 @@ const generateImageFromPrompt = async (openai, prompt) => {
   return getGeneratedImageUrl(imageResponse, 'OpenAI did not return an image.')
 }
 
+const readCoverOutsiders = async (openai, referenceImages, coverImageUrl) => {
+  try {
+    const response = await openai.responses.create({
+      model: process.env.OPENAI_TEXT_MODEL || 'gpt-4o-mini',
+      input: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'input_text',
+              text: 'The first images are the reference photos. The last image is the greeting-card cover painted from them. Reply with JSON only: {"extraPerson":true or false,"extraAnimal":true or false,"remove":"a short delete instruction, or empty"}. extraPerson is true only when the cover shows a person who is not in the photos, or the same person twice. extraAnimal is true only when the cover shows an animal that is not in the photos. A tree, wreath, lights, snow, fireplace, flowers, furniture, and lettering are not people or animals. If either flag is true, remove names exactly what to delete. If both are false, remove is an empty string.',
+            },
+            ...referenceImages.map((imageUrl) => ({
+              type: 'input_image',
+              image_url: imageUrl,
+              detail: 'high',
+            })),
+            { type: 'input_image', image_url: coverImageUrl, detail: 'high' },
+          ],
+        },
+      ],
+    })
+    const parsed = parseJsonishText(getMessageText(response))
+    if (!parsed || typeof parsed !== 'object') return null
+    return {
+      extraPerson: parsed.extraPerson === true,
+      extraAnimal: parsed.extraAnimal === true,
+      remove: String(parsed.remove || '').trim().slice(0, 400),
+    }
+  } catch (error) {
+    console.error('cover cast check failed', error)
+    return null
+  }
+}
+
 const generateImage = async (
   openai,
   details,
@@ -1495,11 +1539,29 @@ const generateImage = async (
   const prompt = `${buildImagePrompt(details, refinement, imageMode, referenceImages.length > 0)}${photoGuidance}${likenessSection}`
   const referenceFiles = referenceImages.length > 0 ? await referenceImagesToFiles(referenceImages) : []
 
-  if (referenceFiles.length > 0) {
-    return editImageWithFiles(openai, prompt, referenceFiles)
-  }
+  const imageUrl = referenceFiles.length
+    ? await editImageWithFiles(openai, prompt, referenceFiles)
+    : await generateImageFromPrompt(openai, prompt)
 
-  return generateImageFromPrompt(openai, prompt)
+  if (!referenceFiles.length) return imageUrl
+
+  const outsiders = await readCoverOutsiders(openai, referenceImages, imageUrl)
+  if (!outsiders?.extraPerson && !outsiders?.extraAnimal) return imageUrl
+
+  const coverFile = await imageUrlToFile(imageUrl, 'cover.png')
+  const removal =
+    outsiders.remove ||
+    [
+      outsiders.extraPerson ? 'Remove every person who is not in the reference photo, and do not draw anyone twice.' : '',
+      outsiders.extraAnimal ? 'Remove every animal that is not in the reference photo.' : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+  return editImageWithFiles(
+    openai,
+    `Edit this greeting-card cover. ${removal} Do not add a person or an animal. Keep the other people, their clothing, the greeting, and the decorations.`,
+    [coverFile, ...referenceFiles],
+  )
 }
 
 const isGptImageModel = (model) => /gpt-image/i.test(String(model || ''))

@@ -16407,7 +16407,7 @@ function App() {
                     {holidaySpecialActive() && (
                       <p className="holiday-price-banner">
                         <span className="holiday-price-icon" aria-hidden="true">🎄</span>
-                        <span>Holiday price through January 1: 1 credit a person, about 50 cents.</span>
+                        <span>Holiday price through January 1 • 1 credit a person, about 50 cents.</span>
                       </p>
                     )}
                     {(holidayListImportOpen || !holidayListDraft.trim()) && (
