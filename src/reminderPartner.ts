@@ -14,3 +14,25 @@ export const remindersPageFromPath = (pathname: string) => /^\/reminders\/?$/i.t
 
 /** The yearly-plan comparison. Same page with or without the trailing slash. */
 export const remindersPlanFromPath = (pathname: string) => /^\/reminders\/plan\/?$/i.test(pathname)
+
+/** The name that goes on a card: each person's first name, when the saved name has more than one. */
+export const cardFirstName = (name: string) => {
+  const value = String(name || '').trim().replace(/\s+/g, ' ')
+  if (!value) return ''
+  const people = value.split(/\s*(?:&|\band\b)\s*/i).filter(Boolean)
+  const firsts = people.map((person) => {
+    const words = person.split(' ')
+    return words.length < 2 ? person : words[0]
+  })
+  return firsts.join(' & ')
+}
+
+/** List order starts 3 days before today and walks forward through the year. */
+export const reminderListRank = (month: number, day: number, today = new Date()) => {
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  start.setDate(start.getDate() - 3)
+  const startKey = start.getMonth() * 32 + start.getDate()
+  let key = (month - 1) * 32 + day
+  if (key < startKey) key += 12 * 32
+  return key
+}

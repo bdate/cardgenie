@@ -12,10 +12,20 @@ const months = {
 
 const cell = (row, name) => String(row[name] || '').trim()
 
+const personName = (first, last) => [first, last].map((part) => String(part || '').trim()).filter(Boolean).join(' ')
+
+/** First and last name. Couples are one row, with the two people joined by &. Nicknames are not used. */
 const displayName = (row) => {
-  const nickname = cell(row, 'nickname')
-  if (nickname.includes('&')) return nickname
-  return cell(row, 'firstname').split(':')[0].trim()
+  const firsts = cell(row, 'firstname').split(':')
+  const lasts = cell(row, 'lastname').split(':')
+  const count = Math.max(firsts.length, lasts.length)
+  const people = []
+  for (let index = 0; index < count; index += 1) {
+    const last = lasts[index] || (lasts.length === 1 ? lasts[0] : '')
+    const name = personName(firsts[index], last)
+    if (name) people.push(name)
+  }
+  return people.join(' & ')
 }
 
 const isTestRow = (row) => {

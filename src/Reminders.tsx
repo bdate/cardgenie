@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { readBremReminders, type BremReminderItem } from './bremReminders'
-import { remindersPlanFromPath } from './reminderPartner'
+import { cardFirstName, reminderListRank, remindersPlanFromPath } from './reminderPartner'
 import './Reminders.css'
 
 type Reminder = BremReminderItem & { id: string; paused: boolean; sending: boolean }
@@ -152,7 +152,11 @@ export default function RemindersPanel({
 
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase()
-    return (state?.reminders || []).filter((reminder) => !needle || `${reminder.name} ${reminder.occasion}`.toLowerCase().includes(needle))
+    const today = new Date()
+    return (state?.reminders || [])
+      .filter((reminder) => !needle || `${reminder.name} ${reminder.occasion}`.toLowerCase().includes(needle))
+      .slice()
+      .sort((a, b) => reminderListRank(a.month, a.day, today) - reminderListRank(b.month, b.day, today) || a.name.localeCompare(b.name))
   }, [state, query])
 
   const readFile = async (file: File | undefined) => {
@@ -361,10 +365,10 @@ export default function RemindersPanel({
                 <span>{reminderStatus(reminder)}</span>
               </div>
               <div className="reminders-row-actions">
-                <button className="text-action-link" type="button" onClick={() => makeCard(reminder)}>Make a card</button>
-                <button className="text-action-link" type="button" onClick={() => setEditing(reminder.id)}>Edit</button>
-                <button className="text-action-link" type="button" onClick={() => void post('/api/reminders/update', { ...reminder, paused: !reminder.paused }, 'Saving')}>{reminder.paused ? 'Turn on' : 'Pause'}</button>
-                <button className="text-action-link" type="button" onClick={() => { if (window.confirm(`Remove ${reminder.name}'s ${reminder.occasion.toLowerCase()}?`)) void post('/api/reminders/delete', { id: reminder.id }, 'Removing') }}>Remove</button>
+                <button className="text-action-link reminders-quiet-action" type="button" onClick={() => makeCard(reminder)}>Make a card</button>
+                <button className="text-action-link reminders-quiet-action" type="button" onClick={() => setEditing(reminder.id)}>Edit</button>
+                <button className="text-action-link reminders-quiet-action" type="button" onClick={() => void post('/api/reminders/update', { ...reminder, paused: !reminder.paused }, 'Saving')}>{reminder.paused ? 'Turn on' : 'Pause'}</button>
+                <button className="text-action-link reminders-quiet-action" type="button" onClick={() => { if (window.confirm(`Remove ${reminder.name}'s ${reminder.occasion.toLowerCase()}?`)) void post('/api/reminders/delete', { id: reminder.id }, 'Removing') }}>Remove</button>
               </div>
             </>}
           </li>)}
@@ -397,7 +401,7 @@ function reminderStatus(reminder: Reminder) {
 function makeCard(reminder: Reminder) {
   try {
     localStorage.setItem('cardGenieWelcomeHandoff', JSON.stringify({
-      recipientName: reminder.name,
+      recipientName: cardFirstName(reminder.name),
       occasion: reminder.occasion,
       replace: true,
       at: Date.now(),

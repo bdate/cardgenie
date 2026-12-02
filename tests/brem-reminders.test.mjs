@@ -16,7 +16,16 @@ test('a Birthday Reminders export counts yearly dates and sets the rest aside', 
   const preview = previewBremReminders(sample)
   assert.equal(preview.dates, 2)
   assert.equal(preview.setAside, 4)
-  assert.deepEqual(preview.names, ['Dorie', 'Ed & Ellie'])
+  assert.deepEqual(preview.names, ['Dorie Wishmeyer', 'Ed Grenville & Ellie Grenville'])
+})
+
+test('an import uses first and last name, not the nickname', () => {
+  const preview = previewBremReminders([
+    'firstname\tlastname\tevent\tevent_date\tnickname\temail',
+    'Mindy\tGaemi\tBirthday\tMarch 23, 1967\tWifey\tmindy@example.com',
+    'Alex:Jordan\tSmith:Lee\tAnniversary\tJune 01, 2010\tAl & Jo\t',
+  ].join('\n'))
+  assert.deepEqual(preview.names, ['Mindy Gaemi', 'Alex Smith & Jordan Lee'])
 })
 
 test('a file that is not a reminder export is refused', () => {

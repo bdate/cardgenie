@@ -20,7 +20,7 @@ import {
 import './App.css'
 import RemindersPanel from './Reminders'
 import { accountPageFromPath, accountPages, accountSectionLinks } from './accountPages'
-import { remindersPageFromPath, remindersPlanFromPath } from './reminderPartner'
+import { cardFirstName, remindersPageFromPath, remindersPlanFromPath } from './reminderPartner'
 import {
   formatListPhone,
   holidaySpecialActive,
@@ -7111,7 +7111,7 @@ function App() {
         if (!reminder?.name) return
         setDetails((current) => ({
           ...current,
-          recipientName: reminder.name,
+          recipientName: cardFirstName(reminder.name) || current.recipientName,
           occasion: reminder.occasion || current.occasion,
         }))
       })
