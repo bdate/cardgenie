@@ -169,6 +169,14 @@ export const createMemoryReminderDb = () => {
       Object.assign(row, patch)
       return true
     },
+    async applyReminderWrites({ inserts = [], updates = [], settings: settingsWrite }) {
+      for (const update of updates) {
+        const row = reminders.find((item) => item.userId === update.userId && item.id === update.id)
+        if (row) Object.assign(row, update.patch)
+      }
+      for (const row of inserts) reminders.push({ ...row })
+      if (settingsWrite) settings.set(settingsWrite.userId, { ...settingsWrite.row })
+    },
     async deleteReminder(userId, id) {
       const index = reminders.findIndex((item) => item.userId === userId && item.id === id)
       if (index < 0) return false
@@ -280,8 +288,8 @@ export const createD1ReminderDb = (d1) => ({
   async getSettings(userId) {
     return mapSettings(await d1.prepare(`SELECT * FROM reminder_settings WHERE user_id = ?`).bind(userId).first())
   },
-  async saveSettings(userId, row) {
-    await d1.prepare(
+  settingsStatement(userId, row) {
+    return d1.prepare(
       `INSERT INTO reminder_settings (
         user_id, notify_email, lead_day_of, lead_day_before, lead_week_before, text_enabled, text_hour,
         time_zone, plan_until, plan_payment_intent, email_opt_out, text_opt_out, updated_at
@@ -315,29 +323,43 @@ export const createD1ReminderDb = (d1) => ({
         row.textOptOut ? 1 : 0,
         nowIso(),
       )
-      .run()
+  },
+  async saveSettings(userId, row) {
+    await this.settingsStatement(userId, row).run()
   },
   async listReminders(userId) {
     const result = await d1.prepare(`SELECT * FROM reminders WHERE user_id = ? ORDER BY created_at, id`).bind(userId).all()
     return (result.results || []).map(mapReminder)
   },
-  async insertReminder(row) {
-    await d1.prepare(
+  insertStatement(row) {
+    return d1.prepare(
       `INSERT INTO reminders (
         id, user_id, name, occasion, month, day, year, contact_email, contact_phone, paused, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(row.id, row.userId, row.name, row.occasion, row.month, row.day, row.year, row.email || null, row.phone || null, row.paused ? 1 : 0, row.createdAt, row.updatedAt)
-      .run()
   },
-  async updateReminder(userId, id, patch) {
-    const result = await d1.prepare(
+  updateStatement(userId, id, patch) {
+    return d1.prepare(
       `UPDATE reminders SET name = ?, occasion = ?, month = ?, day = ?, year = ?, contact_email = ?, contact_phone = ?, paused = ?, updated_at = ?
        WHERE user_id = ? AND id = ?`,
     )
       .bind(patch.name, patch.occasion, patch.month, patch.day, patch.year, patch.email || null, patch.phone || null, patch.paused ? 1 : 0, nowIso(), userId, id)
-      .run()
+  },
+  async insertReminder(row) {
+    await this.insertStatement(row).run()
+  },
+  async updateReminder(userId, id, patch) {
+    const result = await this.updateStatement(userId, id, patch).run()
     return Boolean(result.meta?.changes)
+  },
+  async applyReminderWrites({ inserts = [], updates = [], settings: settingsWrite }) {
+    const statements = [
+      ...updates.map((update) => this.updateStatement(update.userId, update.id, update.patch)),
+      ...inserts.map((row) => this.insertStatement(row)),
+    ]
+    if (settingsWrite) statements.push(this.settingsStatement(settingsWrite.userId, settingsWrite.row))
+    if (statements.length) await d1.batch(statements)
   },
   async deleteReminder(userId, id) {
     const result = await d1.prepare(`DELETE FROM reminders WHERE user_id = ? AND id = ?`).bind(userId, id).run()
@@ -382,7 +404,7 @@ const loadOwned = async (db, userId) => {
   const saved = await db.getSettings(userId)
   const settings = { ...defaultSettings(), ...(saved || {}) }
   const reminders = await db.listReminders(userId)
-  return { settings, reminders }
+  return { settings, reminders, hasSettings: Boolean(saved) }
 }
 
 export const getReminderState = async (db, userId) => {
@@ -440,12 +462,14 @@ export const deleteReminder = async (db, userId, id) => {
 
 export const importReminders = async (db, userId, rawItems) => {
   const items = (Array.isArray(rawItems) ? rawItems : []).map(cleanReminderInput).filter(Boolean)
-  const { settings, reminders } = await loadOwned(db, userId)
+  const { settings, reminders, hasSettings } = await loadOwned(db, userId)
   const cap = remindCap(settings)
   let added = 0
   let already = 0
   let active = reminders.filter((row) => !row.paused).length
-  const owned = [...reminders]
+  const owned = reminders.map((row) => ({ ...row }))
+  const inserts = []
+  const updates = []
   for (const item of items) {
     const existing = owned.find((row) => sameDate(row, item))
     let turnOn = !item.paused
@@ -458,18 +482,22 @@ export const importReminders = async (db, userId, rawItems) => {
       if (turnOn && existing.paused) active += 1
       if (!turnOn && !existing.paused) active -= 1
       existing.paused = turnOn ? 0 : 1
-      await db.updateReminder(userId, existing.id, existing)
+      updates.push({ userId, id: existing.id, patch: existing })
       continue
     }
     if (turnOn && active >= cap) turnOn = false
     if (turnOn) active += 1
     const stamp = nowIso()
     const row = { id: crypto.randomUUID(), userId, ...item, paused: turnOn ? 0 : 1, createdAt: stamp, updatedAt: stamp }
-    await db.insertReminder(row)
+    inserts.push(row)
     owned.push(row)
     added += 1
   }
-  if (!(await db.getSettings(userId))) await db.saveSettings(userId, settings)
+  await db.applyReminderWrites({
+    inserts,
+    updates,
+    settings: hasSettings ? null : { userId, row: settings },
+  })
   return { ...(await getReminderState(db, userId)), added, already, leftOut: 0 }
 }
 

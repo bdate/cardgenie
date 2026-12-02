@@ -38,6 +38,8 @@
 .reminders-row-actions .reminders-quiet-action { font-weight: 400; }
 .reminders-list li.is-paused strong { opacity: 0.65; }
 .reminders-notice { margin: 0; font-weight: 700; }
+.reminders-saving { display: flex; align-items: center; gap: 12px; margin: 0; padding: 12px 14px; border-radius: 14px; background: rgba(63, 155, 145, 0.12); font-weight: 700; }
+.reminders-saving-spin { width: 22px; height: 22px; box-sizing: border-box; border: 3px solid rgba(245, 158, 51, 0.35); border-top-color: var(--gcu-orange, #f59e33); border-radius: 50%; animation: actionFeedbackSpin 700ms linear infinite; flex: none; }
 @media (max-width: 650px) {
   .reminders-add, .reminders-edit { grid-template-columns: 1fr; }
   .reminders-list li { display: grid; }

@@ -187,7 +187,21 @@ export default function RemindersPanel({
   }
 
   const planDate = state?.planUntil ? new Date(state.planUntil).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : ''
-  const openPlan = () => { window.location.assign('/reminders/plan') }
+  const savingDates = busy === 'Saving dates'
+  const openPlan = () => {
+    if (busy) return
+    window.location.assign('/reminders/plan')
+  }
+
+  useEffect(() => {
+    if (!savingDates) return
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [savingDates])
 
   if (remindersPlanFromPath(window.location.pathname)) {
     return <section className="reminders" aria-label="Yearly plan">
@@ -259,7 +273,7 @@ export default function RemindersPanel({
         {state.planActive && !state.settings.textEnabled && <button className="secondary-button" type="button" disabled={Boolean(busy) || !textConsent} onClick={() => saveSettings({ textEnabled: true, textConsent: true })}>{busy === 'Saving' ? 'Saving…' : 'Turn on text reminders'}</button>}
         {!state.planActive && (
           <div className="reminders-plan-offer">
-            <button className="primary-button" type="button" onClick={openPlan}>Get the yearly plan · $10</button>
+            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>Get the yearly plan · $10</button>
             <p className="reminders-plan-note">Upgrade from 25 to 100 events, and the ability to receive cellphone reminders.</p>
           </div>
         )}
@@ -309,6 +323,15 @@ export default function RemindersPanel({
             ? `You can be reminded about ${state.limit} dates. Uncheck one to turn another on.`
             : `You can be reminded about ${state.limit} dates. Uncheck one, or get the yearly plan.`)
           return <>
+            {savingDates && (
+              <p className="reminders-saving" role="status">
+                <span className="reminders-saving-spin" aria-hidden="true" />
+                <span>
+                  Saving {importItems.length} dates.
+                  <span className="reminders-plan-line">Keep this page open until this finishes.</span>
+                </span>
+              </p>
+            )}
             <p>
               {importItems.length} dates will be saved.
               <span className="reminders-plan-line">{cap > 0 ? `Check up to ${cap} to be reminded.` : `Your ${state.limit} reminders are already on.`}</span>
@@ -316,7 +339,7 @@ export default function RemindersPanel({
             </p>
             {!state.planActive && (
               <div className="reminders-plan-offer">
-                <button className="primary-button" type="button" onClick={openPlan}>Get the yearly plan · $10</button>
+                <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>Get the yearly plan · $10</button>
                 <p className="reminders-plan-note">Upgrade from 25 to 100 events, and the ability to receive cellphone reminders.</p>
               </div>
             )}
@@ -340,8 +363,8 @@ export default function RemindersPanel({
                 </label>
               </li>)}
             </ul>
-            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={() => void saveImport()}>{busy === 'Saving dates' ? 'Saving…' : 'Save all these dates'}</button>
-            <button className="text-action-link" type="button" onClick={() => { setImportItems(null); sessionStorage.removeItem('cardGenieReminderImport') }}>Cancel</button>
+            <button className="primary-button" type="button" aria-busy={savingDates || undefined} disabled={Boolean(busy)} onClick={() => void saveImport()}>{savingDates ? 'Saving…' : 'Save all these dates'}</button>
+            <button className="text-action-link" type="button" disabled={Boolean(busy)} onClick={() => { setImportItems(null); sessionStorage.removeItem('cardGenieReminderImport') }}>Cancel</button>
           </>
         })()}
       </div>
@@ -351,7 +374,7 @@ export default function RemindersPanel({
         <p>{state.reminders.length === 1 ? '1 date saved.' : `${state.reminders.length} dates saved.`} {state.reminders.filter((row) => !row.paused).length} of {state.limit} will email you.{state.planActive ? ' Texts go out too, if that’s on.' : state.reminders.some((row) => row.paused) ? ' Pause one to let another through.' : ''}</p>
         {!state.planActive && state.reminders.length > state.reminders.filter((row) => !row.paused).length && (
           <div className="reminders-plan-offer">
-            <button className="primary-button" type="button" onClick={openPlan}>Get the yearly plan · $10</button>
+            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>Get the yearly plan · $10</button>
             <p className="reminders-plan-note">Upgrade from 25 to 100 events, and the ability to receive cellphone reminders.</p>
           </div>
         )}

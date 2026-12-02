@@ -51,6 +51,29 @@ test('the free list reminds 25 dates, and a repeat import does not duplicate the
   assert.match(turnedOn.error, /25 dates/)
 })
 
+test('an import writes every date in one save', async () => {
+  const db = createMemoryReminderDb()
+  const calls = []
+  const original = db.applyReminderWrites
+  db.applyReminderWrites = async (change) => {
+    calls.push(change.inserts.length)
+    if (change.inserts.length !== 40) throw new Error('partial save')
+    await original(change)
+  }
+  const items = Array.from({ length: 40 }, (_, index) => ({
+    name: `Person ${index}`,
+    occasion: 'Birthday',
+    month: (index % 12) + 1,
+    day: (index % 28) + 1,
+  }))
+  const saved = await importReminders(db, 'user-1', items)
+  assert.deepEqual(calls, [40])
+  assert.equal(saved.reminders.length, 40)
+  db.applyReminderWrites = async () => { throw new Error('stopped') }
+  await assert.rejects(() => importReminders(db, 'user-2', items), /stopped/)
+  assert.equal((await db.listReminders('user-2')).length, 0)
+})
+
 test('a future occasion waits, and one timing has to stay on', async () => {
   const db = createMemoryReminderDb()
   await db.rememberUser({ id: 'user-2', email: 'alex@example.com', phone: '+15555550100' })
