@@ -120,3 +120,13 @@ test('a birthday reminder email shows six birthday cards and a clear invitation'
   assert.match(sympathy.html, /sympathy-cards\/img\//)
   assert.doesNotMatch(sympathy.html, /birthday-cards/)
 })
+
+test('a text number is kept only while the yearly plan is on', async () => {
+  const paid = createMemoryReminderDb()
+  await paid.saveSettings('user-1', { planUntil: '2099-01-01T00:00:00.000Z' })
+  const saved = await saveReminderSettings(paid, 'user-1', { notifyPhone: '(925) 555-0199' })
+  assert.equal(saved.settings.notifyPhone, '9255550199')
+  const free = createMemoryReminderDb()
+  const ignored = await saveReminderSettings(free, 'user-2', { notifyPhone: '9255550199' })
+  assert.equal(ignored.settings.notifyPhone, '')
+})

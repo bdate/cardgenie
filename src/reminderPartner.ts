@@ -36,3 +36,12 @@ export const reminderListRank = (month: number, day: number, today = new Date())
   if (key < startKey) key += 12 * 32
   return key
 }
+
+type ReminderSortable = { month: number; day: number; name: string }
+
+/** Same order as the reminders page: upcoming dates first, then name. */
+export const compareReminders = (a: ReminderSortable, b: ReminderSortable, today = new Date()) =>
+  reminderListRank(a.month, a.day, today) - reminderListRank(b.month, b.day, today) || a.name.localeCompare(b.name)
+
+export const sortReminders = <T extends ReminderSortable>(items: T[], today = new Date()) =>
+  items.slice().sort((a, b) => compareReminders(a, b, today))

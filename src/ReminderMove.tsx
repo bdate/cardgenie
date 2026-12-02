@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { readBremReminders, type BremReminderPreview } from './bremReminders'
+import { readReminderFile, type BremReminderPreview } from './bremReminders'
 import './Welcome.css'
 
 const joinHref = '/reminders/?utm_source=brem-move'
@@ -16,9 +16,9 @@ export default function ReminderMove() {
     setFileName('')
     if (!file) return
     const text = await file.text()
-    const next = readBremReminders(text)
+    const next = readReminderFile(text)
     if (!next || (next.dates === 0 && next.setAside === 0)) {
-      setError('That file does not look like a Birthday Reminders export. Choose the file that ends in .bds.')
+      setError('That file needs a name and a date on each row. Use a Birthday Reminders file, or a spreadsheet saved as .csv.')
       return
     }
     setFileName(file.name)
@@ -56,7 +56,7 @@ export default function ReminderMove() {
           Choose your .bds file
           <input
             type="file"
-            accept=".bds,.txt,text/plain"
+            accept=".bds,.txt,.csv,text/plain,text/csv"
             onChange={event => { void readFile(event.target.files?.[0]) }}
           />
         </label>
@@ -64,7 +64,7 @@ export default function ReminderMove() {
         {preview && <div className="welcome-bds-result" role="status">
           <p><strong>{preview.dates} {preview.dates === 1 ? 'date' : 'dates'} ready.</strong> {fileName}</p>
           {preview.names.length > 0 && <p>{preview.names.join(', ')}{preview.dates > preview.names.length ? ', and more.' : '.'}</p>}
-          {preview.setAside > 0 && <p>{preview.setAside} {preview.setAside === 1 ? 'row was' : 'rows were'} set aside. Those were test entries or one-time notes.</p>}
+          {preview.setAside > 0 && <p>{preview.setAside} {preview.setAside === 1 ? 'row was' : 'rows were'} set aside. {preview.kind === 'sheet' ? 'Those were missing a name or a date.' : 'Those were test entries or one-time notes.'}</p>}
           <p>Sign in and review this list before it is saved.</p>
         </div>}
       </section>

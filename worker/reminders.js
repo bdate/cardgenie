@@ -19,6 +19,7 @@ const nowIso = () => new Date().toISOString()
 
 const defaultSettings = () => ({
   notifyEmail: '',
+  notifyPhone: '',
   leadDayOf: 0,
   leadDayBefore: 1,
   leadWeekBefore: 0,
@@ -89,6 +90,7 @@ const publicSettings = (settings, reminders) => {
   return {
     settings: {
       notifyEmail: settings.notifyEmail || '',
+      notifyPhone: settings.notifyPhone || '',
       leadDayOf: Boolean(settings.leadDayOf),
       leadDayBefore: Boolean(settings.leadDayBefore),
       leadWeekBefore: Boolean(settings.leadWeekBefore),
@@ -111,6 +113,7 @@ const publicSettings = (settings, reminders) => {
 const cleanSettings = (raw, current) => {
   const next = { ...current }
   if ('notifyEmail' in raw) next.notifyEmail = cleanEmail(raw.notifyEmail)
+  if ('notifyPhone' in raw && planIsActive(current.planUntil)) next.notifyPhone = cleanPhone(raw.notifyPhone)
   if ('leadDayOf' in raw) next.leadDayOf = raw.leadDayOf ? 1 : 0
   if ('leadDayBefore' in raw) next.leadDayBefore = raw.leadDayBefore ? 1 : 0
   if ('leadWeekBefore' in raw) next.leadWeekBefore = raw.leadWeekBefore ? 1 : 0
@@ -210,6 +213,7 @@ const mapSettings = (row) =>
   row
     ? {
         notifyEmail: row.notify_email || '',
+        notifyPhone: row.notify_phone || '',
         leadDayOf: row.lead_day_of,
         leadDayBefore: row.lead_day_before,
         leadWeekBefore: row.lead_week_before,
@@ -244,6 +248,7 @@ export const createD1ReminderDb = (d1) => ({
       `CREATE TABLE IF NOT EXISTS reminder_settings (
         user_id TEXT PRIMARY KEY,
         notify_email TEXT,
+        notify_phone TEXT,
         lead_day_of INTEGER NOT NULL DEFAULT 0,
         lead_day_before INTEGER NOT NULL DEFAULT 1,
         lead_week_before INTEGER NOT NULL DEFAULT 0,
@@ -257,6 +262,7 @@ export const createD1ReminderDb = (d1) => ({
         updated_at TEXT NOT NULL
       )`,
     ).run()
+    await d1.prepare(`ALTER TABLE reminder_settings ADD COLUMN notify_phone TEXT`).run().catch(() => {})
     await d1.prepare(
       `CREATE TABLE IF NOT EXISTS reminders (
         id TEXT PRIMARY KEY,
@@ -291,11 +297,12 @@ export const createD1ReminderDb = (d1) => ({
   settingsStatement(userId, row) {
     return d1.prepare(
       `INSERT INTO reminder_settings (
-        user_id, notify_email, lead_day_of, lead_day_before, lead_week_before, text_enabled, text_hour,
+        user_id, notify_email, notify_phone, lead_day_of, lead_day_before, lead_week_before, text_enabled, text_hour,
         time_zone, plan_until, plan_payment_intent, email_opt_out, text_opt_out, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET
         notify_email = excluded.notify_email,
+        notify_phone = excluded.notify_phone,
         lead_day_of = excluded.lead_day_of,
         lead_day_before = excluded.lead_day_before,
         lead_week_before = excluded.lead_week_before,
@@ -311,6 +318,7 @@ export const createD1ReminderDb = (d1) => ({
       .bind(
         userId,
         row.notifyEmail || null,
+        row.notifyPhone || null,
         row.leadDayOf ? 1 : 0,
         row.leadDayBefore ? 1 : 0,
         row.leadWeekBefore ? 1 : 0,
@@ -574,7 +582,7 @@ export const collectDueReminders = async (db, now, { cardUrl, unsubscribeUrl, as
           html: mail.html,
         })
       } else if (active && owned.settings.textEnabled && !owned.settings.textOptOut && (owned.settings.textHour === window.today.hour || owned.settings.textHour === window.today.hour - 1)) {
-        const to = contacts.get(row.userId)?.phone || ''
+        const to = owned.settings.notifyPhone || contacts.get(row.userId)?.phone || ''
         if (!to) continue
         due.push({
           claimId,

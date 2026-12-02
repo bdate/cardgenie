@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { readBremReminders, type BremReminderItem } from './bremReminders'
-import { cardFirstName, reminderListRank, remindersPlanFromPath } from './reminderPartner'
+import { readReminderFile, type BremReminderItem } from './bremReminders'
+import { cardFirstName, sortReminders, remindersPlanFromPath } from './reminderPartner'
 import './Reminders.css'
 
 type Reminder = BremReminderItem & { id: string; paused: boolean; sending: boolean }
 type Settings = {
   notifyEmail: string
+  notifyPhone: string
   leadDayOf: boolean
   leadDayBefore: boolean
   leadWeekBefore: boolean
@@ -77,12 +78,40 @@ const daysInMonth = (month: number) => (month === 2 ? 29 : [4, 6, 9, 11].include
 
 const clampDay = (month: number, day: number) => Math.min(day, daysInMonth(month))
 
+const phoneDisplay = (value: string) => {
+  const digits = String(value || '').replace(/\D/g, '')
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits
+  if (ten.length !== 10) return String(value || '').trim()
+  return `(${ten.slice(0, 3)}) ${ten.slice(3, 6)}-${ten.slice(6)}`
+}
+
+const phoneTen = (value: string) => {
+  const digits = String(value || '').replace(/\D/g, '')
+  const ten = digits.length === 11 && digits.startsWith('1') ? digits.slice(1) : digits
+  return ten.length === 10 ? ten : ''
+}
+
+const downloadSampleSheet = () => {
+  const csv = [
+    'Name,Occasion,Date,Email,Phone',
+    'Mindy,Birthday,3/14/1967,mindy@example.com,9255550101',
+    'Ed & Ellie,Anniversary,June 1,,',
+  ].join('\n')
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
+  link.download = 'reminder-sample.csv'
+  link.click()
+  URL.revokeObjectURL(link.href)
+}
+
 export default function RemindersPanel({
   apiUrl,
   token,
+  phone,
 }: {
   apiUrl: (path: string) => string
   token: string
+  phone: string
 }) {
   const [state, setState] = useState<State | null>(null)
   const [notice, setNotice] = useState('')
@@ -93,6 +122,7 @@ export default function RemindersPanel({
   const [editing, setEditing] = useState<string | null>(null)
   const [importItems, setImportItems] = useState<Array<BremReminderItem & { keep: boolean }> | null>(null)
   const [textConsent, setTextConsent] = useState(false)
+  const [textDraft, setTextDraft] = useState<string | null>(null)
 
   const auth = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
 
@@ -115,7 +145,7 @@ export default function RemindersPanel({
         try {
           const saved = JSON.parse(sessionStorage.getItem('cardGenieReminderImport') || 'null')
           if (Array.isArray(saved) && saved.length) {
-            setImportItems(withChecks(body, saved))
+            setImportItems(withChecks(body, sortReminders(saved)))
           }
         } catch { /* A new file can still be chosen. */ }
       })
@@ -151,24 +181,29 @@ export default function RemindersPanel({
   }
 
   const shown = useMemo(() => {
-    const needle = query.trim().toLowerCase()
+    const canFind = (state?.reminders.length || 0) >= 10
+    const needle = canFind ? query.trim().toLowerCase() : ''
     const today = new Date()
-    return (state?.reminders || [])
-      .filter((reminder) => !needle || `${reminder.name} ${reminder.occasion}`.toLowerCase().includes(needle))
-      .slice()
-      .sort((a, b) => reminderListRank(a.month, a.day, today) - reminderListRank(b.month, b.day, today) || a.name.localeCompare(b.name))
+    return sortReminders(
+      (state?.reminders || []).filter((reminder) => !needle || `${reminder.name} ${reminder.occasion}`.toLowerCase().includes(needle)),
+      today,
+    )
   }, [state, query])
 
   const readFile = async (file: File | undefined) => {
     setError('')
     if (!file || !state) return
-    const parsed = readBremReminders(await file.text())
-    if (!parsed) {
-      setError('That file does not look like a Birthday Reminders export. Choose the file that ends in .bds.')
+    const parsed = readReminderFile(await file.text())
+    if (!parsed || (parsed.dates === 0 && parsed.setAside === 0)) {
+      setError('That file needs a name and a date on each row. Use a Birthday Reminders file, or a spreadsheet saved as .csv.')
       return
     }
-    setImportItems(withChecks(state, parsed.items))
-    setNotice(parsed.setAside ? `${parsed.setAside} rows were set aside. Those were test entries or one-time notes.` : '')
+    setImportItems(withChecks(state, sortReminders(parsed.items)))
+    setNotice(parsed.setAside
+      ? parsed.kind === 'sheet'
+        ? `${parsed.setAside} ${parsed.setAside === 1 ? 'row was' : 'rows were'} set aside. Those were missing a name or a date.`
+        : `${parsed.setAside} ${parsed.setAside === 1 ? 'row was' : 'rows were'} set aside. Those were test entries or one-time notes.`
+      : '')
   }
 
   const saveImport = async () => {
@@ -238,8 +273,9 @@ export default function RemindersPanel({
 
   return <section className="reminders" aria-label="Your dates">
     <p>
-        We’ll remind you before a birthday or anniversary.
-        <span className="reminders-plan-line">Email for 25 dates is free.</span>
+        We’ll remind you before{' '}
+        <span className="reminders-plan-rest">a birthday or anniversary.</span>
+        <span className="reminders-plan-line">Email for 25 dates is free.{' '}<span className="reminders-plan-rest">Upgrade for cellphone reminders.</span></span>
       </p>
     {error && <p className="field-notice" role="alert">{error}</p>}
     {notice && <p className="reminders-notice" role="status">{notice}</p>}
@@ -251,25 +287,49 @@ export default function RemindersPanel({
           <label><input type="checkbox" checked={state.settings.leadDayBefore} onChange={(event) => saveSettings({ leadDayBefore: event.target.checked })} /> The day before</label>
           <label><input type="checkbox" checked={state.settings.leadDayOf} onChange={(event) => saveSettings({ leadDayOf: event.target.checked })} /> The day itself</label>
         </fieldset>
-        <label>Your time zone
-          <select value={state.settings.timeZone} onChange={(event) => saveSettings({ timeZone: event.target.value })}>
-            {zones.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
+        <div className="reminders-pair">
+          <label>Your time zone
+            <select value={state.settings.timeZone} onChange={(event) => saveSettings({ timeZone: event.target.value })}>
+              {zones.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
+          <label>Text time
+            <select value={state.settings.textHour} disabled={!state.planActive} onChange={(event) => saveSettings({ textHour: Number(event.target.value) })}>
+              <option value={9}>Morning, about 9</option>
+              <option value={13}>Afternoon, about 1</option>
+              <option value={17}>Early evening, about 5</option>
+            </select>
+          </label>
+        </div>
         <label>Email the reminder to
           <input type="email" value={state.settings.notifyEmail} placeholder="you@example.com" onChange={(event) => setState({ ...state, settings: { ...state.settings, notifyEmail: event.target.value } })} onBlur={(event) => saveSettings({ notifyEmail: event.target.value })} />
         </label>
-        <label>Text time
-          <select value={state.settings.textHour} disabled={!state.planActive} onChange={(event) => saveSettings({ textHour: Number(event.target.value) })}>
-            <option value={9}>Morning, about 9</option>
-            <option value={13}>Afternoon, about 1</option>
-            <option value={17}>Early evening, about 5</option>
-          </select>
+        <label className={state.planActive ? undefined : 'reminders-locked'}>
+          <span>
+            Text the reminder to
+            {!state.planActive && <>{' '}<span className="reminders-plan-rest">(upgrade needed)</span></>}
+          </span>
+          <input
+            type="tel"
+            inputMode="tel"
+            value={textDraft ?? phoneDisplay(state.planActive && state.settings.notifyPhone ? state.settings.notifyPhone : phone)}
+            disabled={!state.planActive}
+            onChange={(event) => { if (state.planActive) setTextDraft(event.target.value) }}
+            onBlur={(event) => {
+              if (!state.planActive) return
+              const entered = phoneTen(event.target.value)
+              const next = entered && entered !== phoneTen(phone) ? entered : ''
+              setTextDraft(null)
+              if (next !== (state.settings.notifyPhone || '')) saveSettings({ notifyPhone: next })
+            }}
+          />
         </label>
-        <label className="reminders-consent">
-          <input type="checkbox" checked={textConsent || state.settings.textEnabled} disabled={!state.planActive} onChange={(event) => { setTextConsent(event.target.checked); if (!event.target.checked) saveSettings({ textEnabled: false, textConsent: false }) }} />
-          Text me these reminders. Message and data rates may apply. Reply STOP to opt out.
-        </label>
+        {state.planActive && (
+          <label className="reminders-consent">
+            <input type="checkbox" checked={textConsent || state.settings.textEnabled} onChange={(event) => { setTextConsent(event.target.checked); if (!event.target.checked) saveSettings({ textEnabled: false, textConsent: false }) }} />
+            Text me these reminders. Message and data rates may apply. Reply STOP to opt out.
+          </label>
+        )}
         {state.planActive && !state.settings.textEnabled && <button className="secondary-button" type="button" disabled={Boolean(busy) || !textConsent} onClick={() => saveSettings({ textEnabled: true, textConsent: true })}>{busy === 'Saving' ? 'Saving…' : 'Turn on text reminders'}</button>}
         {!state.planActive && (
           <div className="reminders-plan-offer">
@@ -302,19 +362,24 @@ export default function RemindersPanel({
         <label>Name<input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} placeholder="Jamie" maxLength={80} required /></label>
         <label>Occasion<input value={draft.occasion} list="reminder-occasions" onChange={(event) => setDraft({ ...draft, occasion: event.target.value })} maxLength={60} required /></label>
         <datalist id="reminder-occasions">{occasions.map((occasion) => <option key={occasion} value={occasion} />)}</datalist>
-        <label>Month<select value={draft.month} onChange={(event) => { const month = Number(event.target.value); setDraft({ ...draft, month, day: clampDay(month, draft.day) }) }}>{months.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}</select></label>
-        <label>Day<select value={draft.day} onChange={(event) => setDraft({ ...draft, day: Number(event.target.value) })}>{Array.from({ length: daysInMonth(draft.month) }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</select></label>
-        <label>Year, if you know it<input value={draft.year} inputMode="numeric" onChange={(event) => setDraft({ ...draft, year: event.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="Optional" /></label>
+        <div className="reminders-date-row">
+          <label>Month<select value={draft.month} onChange={(event) => { const month = Number(event.target.value); setDraft({ ...draft, month, day: clampDay(month, draft.day) }) }}>{months.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}</select></label>
+          <label>Day<select value={draft.day} onChange={(event) => setDraft({ ...draft, day: Number(event.target.value) })}>{Array.from({ length: daysInMonth(draft.month) }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</select></label>
+          <label>Year<input value={draft.year} inputMode="numeric" onChange={(event) => setDraft({ ...draft, year: event.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="Optional" /></label>
+        </div>
         <label>Their email<span className="reminders-field-note">to send card later</span><input value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} placeholder="Optional" /></label>
         <label>Their mobile<span className="reminders-field-note">to send card later</span><input value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} placeholder="Optional" /></label>
         <button className="primary-button" type="submit" disabled={Boolean(busy)}>{busy === 'Adding' ? 'Adding…' : 'Add this date'}</button>
       </form>
 
       <div className="reminders-import">
-        <h4>Upload a .bds file</h4>
-        <label className="secondary-button reminders-file">Choose your .bds file
-          <input type="file" accept=".bds,.txt,text/plain" onChange={(event) => { void readFile(event.target.files?.[0]); event.target.value = '' }} />
-        </label>
+        <h4 className="reminders-import-title">Import your Reminders (bds, csv)</h4>
+        <div className="reminders-file-row">
+          <label className="secondary-button reminders-file">Choose your file
+            <input type="file" accept=".bds,.txt,.csv,text/plain,text/csv" onChange={(event) => { void readFile(event.target.files?.[0]); event.target.value = '' }} />
+          </label>
+          <button className="text-action-link reminders-sample" type="button" onClick={downloadSampleSheet}>sample spreadsheet</button>
+        </div>
         {importItems && (() => {
           const checked = importItems.filter((item) => item.keep).length
           const reserved = state.reminders.filter((row) => !row.paused && !importItems.some((item) => sameReminder(row, item))).length
@@ -335,7 +400,7 @@ export default function RemindersPanel({
             <p>
               {importItems.length} dates will be saved.
               <span className="reminders-plan-line">{cap > 0 ? `Check up to ${cap} to be reminded.` : `Your ${state.limit} reminders are already on.`}</span>
-              <span className="reminders-plan-line">The others stay saved, turned off.</span>
+              <span className="reminders-plan-line">The others stay saved,{' '}<span className="reminders-plan-rest">reminders are turned off.</span></span>
             </p>
             {!state.planActive && (
               <div className="reminders-plan-offer">
@@ -370,15 +435,15 @@ export default function RemindersPanel({
       </div>
 
       <div className="reminders-list">
-        <label>Find a date<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by name" /></label>
-        <p>{state.reminders.length === 1 ? '1 date saved.' : `${state.reminders.length} dates saved.`} {state.reminders.filter((row) => !row.paused).length} of {state.limit} will email you.{state.planActive ? ' Texts go out too, if that’s on.' : state.reminders.some((row) => row.paused) ? ' Pause one to let another through.' : ''}</p>
+        {state.reminders.length >= 10 && <label>Find a date<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by name" /></label>}
+        <p>{state.reminders.length === 1 ? '1 date saved.' : `${state.reminders.length} dates saved.`} {state.reminders.filter((row) => !row.paused).length} of {state.limit} will email you.{state.planActive ? ' Texts go out too, if that’s on.' : state.reminders.filter((row) => !row.paused).length >= state.limit && state.reminders.some((row) => row.paused) ? ' Pause one to let another through.' : ''}</p>
         {!state.planActive && state.reminders.length > state.reminders.filter((row) => !row.paused).length && (
           <div className="reminders-plan-offer">
             <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>Get the yearly plan · $10</button>
             <p className="reminders-plan-note">Upgrade from 25 to 100 events, and the ability to receive cellphone reminders.</p>
           </div>
         )}
-        {!shown.length && <p>{query.trim() ? 'No dates match that search.' : 'No dates yet. Add one above, or upload a .bds file.'}</p>}
+        {!shown.length && <p>{query.trim() ? 'No dates match that search.' : 'No dates yet. Add one above, or import a file.'}</p>}
         <ul>
           {shown.map((reminder) => <li key={reminder.id} className={reminder.paused ? 'is-paused' : ''}>
             {editing === reminder.id ? <ReminderEditor reminder={reminder} busy={busy} onCancel={() => setEditing(null)} onSave={(patch) => void post('/api/reminders/update', { id: reminder.id, ...patch }, 'Saving').then((body) => { if (body) setEditing(null) })} /> : <>
@@ -448,9 +513,11 @@ function ReminderEditor({
   return <form className="reminders-edit" onSubmit={(event) => { event.preventDefault(); onSave({ ...draft, year: draft.year ? Number(draft.year) : null, email: draft.email, phone: draft.phone }) }}>
     <label>Name<input value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required maxLength={80} /></label>
     <label>Occasion<input value={draft.occasion} list="reminder-occasions" onChange={(event) => setDraft({ ...draft, occasion: event.target.value })} required maxLength={60} /></label>
-    <label>Month<select value={draft.month} onChange={(event) => { const month = Number(event.target.value); setDraft({ ...draft, month, day: clampDay(month, draft.day) }) }}>{months.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}</select></label>
-    <label>Day<select value={draft.day} onChange={(event) => setDraft({ ...draft, day: Number(event.target.value) })}>{Array.from({ length: daysInMonth(draft.month) }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</select></label>
-    <label>Year<input value={draft.year} inputMode="numeric" onChange={(event) => setDraft({ ...draft, year: event.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="Optional" /></label>
+    <div className="reminders-date-row">
+      <label>Month<select value={draft.month} onChange={(event) => { const month = Number(event.target.value); setDraft({ ...draft, month, day: clampDay(month, draft.day) }) }}>{months.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}</select></label>
+      <label>Day<select value={draft.day} onChange={(event) => setDraft({ ...draft, day: Number(event.target.value) })}>{Array.from({ length: daysInMonth(draft.month) }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1}</option>)}</select></label>
+      <label>Year<input value={draft.year} inputMode="numeric" onChange={(event) => setDraft({ ...draft, year: event.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="Optional" /></label>
+    </div>
     <label>Their email<span className="reminders-field-note">to send card later</span><input value={draft.email} onChange={(event) => setDraft({ ...draft, email: event.target.value })} placeholder="Optional" /></label>
     <label>Their mobile<span className="reminders-field-note">to send card later</span><input value={draft.phone} onChange={(event) => setDraft({ ...draft, phone: event.target.value })} placeholder="Optional" /></label>
     <button className="primary-button" type="submit" disabled={Boolean(busy)}>{busy === 'Saving' ? 'Saving…' : 'Save changes'}</button>

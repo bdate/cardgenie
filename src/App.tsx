@@ -8275,7 +8275,7 @@ function App() {
   useEffect(() => {
     if (!onRemindersPath && !onAccountPath) return
     const previousTitle = document.title
-    document.title = `${onAccountPath ? accountPageInfo.title : onRemindersPlan ? 'Yearly plan' : 'Reminders'} | Card Genie`
+    document.title = `${onAccountPath ? accountPageInfo.title : onRemindersPlan ? 'Yearly plan' : 'My Reminders'} | Card Genie`
     return () => { document.title = previousTitle }
   }, [onRemindersPath, onRemindersPlan, onAccountPath, accountPageInfo.title])
 
@@ -14909,12 +14909,12 @@ function App() {
             <>
               <div className="panel-heading">
                 <div>
-                  <h2 id="reminders-heading">{onRemindersPlan ? 'Yearly plan' : 'Reminders'}</h2>
+                  <h2 id="reminders-heading">{onRemindersPlan ? 'Yearly plan' : 'My Reminders'}</h2>
                   <p>{onRemindersPlan ? 'See what you get for $10 a year.' : 'Birthdays, anniversaries, and the other dates you want remembered.'}</p>
                 </div>
                 <a className="secondary-button account-back" href={onRemindersPlan ? '/reminders' : '/account'}>{onRemindersPlan ? 'Back to reminders' : 'Back to account'}</a>
               </div>
-              <RemindersPanel apiUrl={apiUrl} token={accountSession.token} />
+              <RemindersPanel apiUrl={apiUrl} token={accountSession.token} phone={accountSession.phoneE164} />
             </>
           ) : (
             <p>Loading your dates…</p>
