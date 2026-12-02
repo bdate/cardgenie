@@ -1229,6 +1229,27 @@ textarea {
     transform 160ms ease;
 }
 
+input[type='checkbox'],
+input[type='radio'] {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  align-self: flex-start;
+  margin: 2px 0 0;
+  padding: 0;
+  border: 1px solid rgba(63, 155, 145, 0.45);
+  border-radius: 4px;
+  background: #fff;
+  box-shadow: none;
+  accent-color: var(--gcu-orange);
+  vertical-align: middle;
+}
+
+input[type='checkbox']:focus,
+input[type='radio']:focus {
+  transform: none;
+}
+
 input::placeholder,
 textarea::placeholder {
   color: #b5b5b5;
@@ -4066,6 +4087,44 @@ textarea:focus {
 .admin-daily-table a {
   color: var(--gcu-dark-teal);
   font-weight: 700;
+}
+
+.account-page-links {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.account-page-links a {
+  display: grid;
+  gap: 4px;
+  border: 1px solid rgba(63, 155, 145, 0.16);
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: rgba(255, 248, 239, 0.55);
+  color: var(--gcu-dark-teal);
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.account-page-links a:hover,
+.account-page-links a:focus-visible {
+  border-color: rgba(245, 158, 51, 0.7);
+  box-shadow: 0 0 0 2px rgba(245, 158, 51, 0.16);
+}
+
+.account-page-link-detail {
+  color: var(--gcu-grey);
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+@media (max-width: 650px) {
+  .account-page-links {
+    grid-template-columns: 1fr;
+  }
 }
 
 .account-page .account-signed-in {

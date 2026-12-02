@@ -1,4 +1,13 @@
 import { landingIdentity, LANDING_EVENTS, recordLandingEvent, landingCheckoutMetadata, recordLandingPurchase, landingReport } from './landing-experiment.js'
+import {
+  activateReminderPlan,
+  createD1ReminderDb,
+  endReminderPlan,
+  lockDueReminders,
+  performReminderAction,
+  saveReminderSettings,
+} from './reminders.js'
+import { REMINDER_PLAN_CENTS, REMINDER_PLAN_CREDITS } from './reminder-dates.js'
 import OpenAI from 'openai'
 import Stripe from 'stripe'
 import { migrateAssetsToR2 } from './assets.js'
@@ -4368,6 +4377,177 @@ const fulfillRecipientPrintOrder = async (request, env, checkoutSession) => {
   }
 }
 
+let reminderSchema = null
+const remindersDatabase = async (env) => {
+  const db = createD1ReminderDb(env.ACCOUNT_DB)
+  if (!reminderSchema) {
+    reminderSchema = db.ensure().catch((error) => {
+      reminderSchema = null
+      throw error
+    })
+  }
+  await reminderSchema
+  return db
+}
+
+const signReminderOptOut = async (env, userId) => {
+  const secret = String(env.REVIEW_EMAIL_SECRET || '').trim()
+  if (!secret) return ''
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`reminder-optout:${userId}`))
+  return [...new Uint8Array(signature)].slice(0, 16).map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+const reminderOptOutUrl = async (env, userId) => {
+  const token = await signReminderOptOut(env, userId)
+  if (!token) return ''
+  const base = String(env.API_PUBLIC_URL || 'https://api.card-genie.com').replace(/\/$/, '')
+  return `${base}/api/reminders/unsubscribe?u=${encodeURIComponent(userId)}&t=${token}`
+}
+
+const handleReminderAction = async (request, env, action) => {
+  const session = await getAccountSession(env, readAccountToken(request))
+  if (!session?.userId) return jsonResponse(request, env, { error: 'Confirm your mobile number to use reminders.' }, 401)
+  if (!env.ACCOUNT_DB) return jsonResponse(request, env, { error: 'Reminders are not available yet.' }, 503)
+  const db = await remindersDatabase(env)
+  const body = request.method === 'GET' ? Object.fromEntries(new URL(request.url).searchParams) : ((await readJson(request)) || {})
+  const result = await performReminderAction(db, session.userId, action, body)
+  return jsonResponse(request, env, result.body, result.status)
+}
+
+const handleReminderCheckout = async (request, env) => {
+  const session = await getAccountSession(env, readAccountToken(request))
+  if (!session?.userId) return jsonResponse(request, env, { error: 'Confirm your mobile number before buying the yearly plan.' }, 401)
+  const stripe = getStripe(env)
+  if (!stripe) return jsonResponse(request, env, { error: 'Checkout is not configured yet.' }, 503)
+  const appUrl = getCheckoutReturnBaseUrl(request, env)
+  try {
+    const checkoutSession = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [{
+        quantity: 1,
+        price_data: {
+          currency: 'usd',
+          unit_amount: REMINDER_PLAN_CENTS,
+          product_data: { name: 'Card Genie reminders for a year', description: 'Up to 100 dates, cellphone reminders, and 5 credits to send a card' },
+        },
+      }],
+      success_url: `${appUrl}/reminders/?reminders=paid`,
+      cancel_url: `${appUrl}/reminders/?reminders=cancel`,
+      client_reference_id: session.userId,
+      metadata: { kind: 'reminder_plan', userId: session.userId },
+    })
+    if (!checkoutSession.url) return jsonResponse(request, env, { error: 'Unable to start Stripe Checkout.' }, 500)
+    return jsonResponse(request, env, { ok: true, url: checkoutSession.url })
+  } catch (error) {
+    console.error(error)
+    return jsonResponse(request, env, { error: 'Unable to start Stripe Checkout.' }, 500)
+  }
+}
+
+const grantReminderPlan = async (env, checkoutSession) => {
+  const userId = String(checkoutSession?.metadata?.userId || checkoutSession?.client_reference_id || '').trim()
+  const paymentIntent = String(checkoutSession?.payment_intent || '').trim()
+  if (!env.ACCOUNT_DB || !userId) return
+  const db = await remindersDatabase(env)
+  await activateReminderPlan(db, userId, paymentIntent)
+  if (!paymentIntent) return
+  const existing = await env.ACCOUNT_DB.prepare(`SELECT id FROM payments WHERE stripe_payment_intent_id = ?`).bind(paymentIntent).first()
+  if (existing) {
+    const granted = await env.ACCOUNT_DB.prepare(`SELECT id FROM credit_events WHERE payment_id = ?`).bind(existing.id).first()
+    if (!granted) {
+      await applyCreditChange(env, {
+        userId,
+        delta: REMINDER_PLAN_CREDITS,
+        kind: 'purchase',
+        reason: 'stripe_purchase',
+        amountPaidCents: REMINDER_PLAN_CENTS,
+        paymentId: existing.id,
+        note: 'Yearly reminder plan',
+      })
+    }
+    return
+  }
+  const paymentId = crypto.randomUUID()
+  const stamp = new Date().toISOString()
+  await env.ACCOUNT_DB.prepare(
+    `INSERT INTO payments (
+      id, user_id, created_at, paid_at, status, credits_purchased, amount_cents, currency, stripe_checkout_id, stripe_payment_intent_id
+    ) VALUES (?, ?, ?, ?, 'paid', ?, ?, 'usd', ?, ?)`,
+  ).bind(paymentId, userId, stamp, stamp, REMINDER_PLAN_CREDITS, REMINDER_PLAN_CENTS, checkoutSession.id, paymentIntent).run()
+  await applyCreditChange(env, {
+    userId,
+    delta: REMINDER_PLAN_CREDITS,
+    kind: 'purchase',
+    reason: 'stripe_purchase',
+    amountPaidCents: REMINDER_PLAN_CENTS,
+    paymentId,
+    note: 'Yearly reminder plan',
+  })
+}
+
+const handleReminderUnsubscribe = async (request, env) => {
+  const url = new URL(request.url)
+  const userId = String(url.searchParams.get('u') || '')
+  const token = String(url.searchParams.get('t') || '')
+  const expected = await signReminderOptOut(env, userId)
+  const page = (message) => new Response(`<!doctype html><title>Card Genie reminders</title><p style="font-family:Arial,sans-serif">${message}</p>`, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+  if (!expected || token !== expected || !env.ACCOUNT_DB) return page('This unsubscribe link is not valid.')
+  const db = await remindersDatabase(env)
+  await saveReminderSettings(db, userId, { emailOptOut: true })
+  return page('Reminder emails are off. Your dates are still saved in your Card Genie account.')
+}
+
+const endRefundedReminderPlan = async (env, paymentIntentId) => {
+  if (!env.ACCOUNT_DB || !paymentIntentId) return
+  const payment = await env.ACCOUNT_DB.prepare(`SELECT status FROM payments WHERE stripe_payment_intent_id = ?`).bind(paymentIntentId).first()
+  if (payment?.status !== 'refunded') return
+  await endReminderPlan(await remindersDatabase(env), paymentIntentId)
+}
+
+const handleReminderStop = async (request, env) => {
+  const form = new URLSearchParams(await request.text())
+  const body = String(form.get('Body') || '').trim()
+  let from = ''
+  try { from = normalizePhoneNumber(form.get('From') || '') } catch { return new Response('', { status: 204 }) }
+  if (!/^stop$/i.test(body) || !from || !env.ACCOUNT_DB) return new Response('', { status: 204 })
+  const user = await env.ACCOUNT_DB.prepare(`SELECT id FROM users WHERE phone_e164 = ?`).bind(from).first()
+  if (!user) return new Response('', { status: 204 })
+  const db = await remindersDatabase(env)
+  await saveReminderSettings(db, user.id, { textEnabled: false, stop: true })
+  return new Response('', { status: 204 })
+}
+
+const sendDueReminders = async (env) => {
+  if (!env.ACCOUNT_DB) return
+  const db = await remindersDatabase(env)
+  const appUrl = String(env.PUBLIC_APP_URL || 'https://www.card-genie.com').replace(/\/$/, '')
+  const locked = await lockDueReminders(db, new Date(), {
+    cardUrl: (row) => {
+      const params = new URLSearchParams({
+        create: '1',
+        r: row.id,
+        to: row.name,
+        occasion: row.occasion,
+      })
+      return `${appUrl}/?${params}`
+    },
+    unsubscribeUrl: (userId) => reminderOptOutUrl(env, userId),
+  })
+  for (const item of locked) {
+    try {
+      if (item.channel === 'email') {
+        await sendSendGridEmailDelivery({ env, to: item.to, copy: { subject: item.subject, text: item.text, html: item.html, fromName: 'Card Genie' } })
+      } else {
+        await sendTextDelivery({ env, to: item.to, copy: { text: item.text } })
+      }
+    } catch (error) {
+      console.error('reminder send failed', error)
+      await db.releaseSend(item.claimId)
+    }
+  }
+}
+
 const handleStripeWebhook = async (request, env) => {
   const stripe = getStripe(env)
   const webhookSecret = String(env.STRIPE_WEBHOOK_SECRET || '').trim()
@@ -4400,7 +4580,9 @@ const handleStripeWebhook = async (request, env) => {
       const checkoutSession = event.data.object
       const paymentStatus = checkoutSession.payment_status
       if (paymentStatus === 'paid' || paymentStatus === 'no_payment_required' || event.type === 'checkout.session.async_payment_succeeded') {
-        if (checkoutSession?.metadata?.kind === 'recipient_print') {
+        if (checkoutSession?.metadata?.kind === 'reminder_plan') {
+          await grantReminderPlan(env, checkoutSession)
+        } else if (checkoutSession?.metadata?.kind === 'recipient_print') {
           await fulfillRecipientPrintOrder(request, env, checkoutSession)
         } else {
           await grantCreditsFromCheckoutSession(env, checkoutSession)
@@ -4410,11 +4592,13 @@ const handleStripeWebhook = async (request, env) => {
     if (event.type === 'charge.refunded') {
       const charge = event.data.object
       await applyStripeRefund(env, { paymentIntentId: charge.payment_intent, refundedCents: charge.amount_refunded })
+      await endRefundedReminderPlan(env, charge.payment_intent)
     }
     // A chargeback pulls the whole payment back, so it is handled like a full refund.
     if (event.type === 'charge.dispute.created') {
       const dispute = event.data.object
       await applyStripeRefund(env, { paymentIntentId: dispute.payment_intent, refundedCents: Number.MAX_SAFE_INTEGER })
+      await endRefundedReminderPlan(env, dispute.payment_intent)
     }
   } catch (error) {
     console.error('Stripe webhook processing failed.', error)
@@ -8903,7 +9087,7 @@ const handleAdminTeamText = async (request, env) => {
   return jsonResponse(request, env, { ok: true, to })
 }
 
-const INTERNAL_EMAIL_RECIPIENTS = new Set([DEPLOY_SUMMARY_TO, 'support@card-genie.com', 'cards@card-genie.com'])
+const INTERNAL_EMAIL_RECIPIENTS = new Set([DEPLOY_SUMMARY_TO, 'nasser@gcuniverse.com', 'support@card-genie.com', 'cards@card-genie.com'])
 
 const handleAdminInternalEmail = async (request, env) => {
   if (!(await hasDeployNotifyKey(request, env))) {
@@ -9552,6 +9736,37 @@ const handleRequest = async (request, env, ctx) => {
     return handleGetAccountHistory(request, env)
   }
 
+  if (request.method === 'GET' && url.pathname === '/api/reminders') {
+    return handleReminderAction(request, env, 'list')
+  }
+  if (request.method === 'GET' && url.pathname === '/api/reminders/open') {
+    return handleReminderAction(request, env, 'open')
+  }
+  if (request.method === 'POST' && url.pathname === '/api/reminders/settings') {
+    return handleReminderAction(request, env, 'settings')
+  }
+  if (request.method === 'POST' && url.pathname === '/api/reminders/add') {
+    return handleReminderAction(request, env, 'add')
+  }
+  if (request.method === 'POST' && url.pathname === '/api/reminders/update') {
+    return handleReminderAction(request, env, 'update')
+  }
+  if (request.method === 'POST' && url.pathname === '/api/reminders/delete') {
+    return handleReminderAction(request, env, 'delete')
+  }
+  if (request.method === 'POST' && url.pathname === '/api/reminders/import') {
+    return handleReminderAction(request, env, 'import')
+  }
+  if (request.method === 'POST' && url.pathname === '/api/reminders/checkout') {
+    return handleReminderCheckout(request, env)
+  }
+  if (request.method === 'GET' && url.pathname === '/api/reminders/unsubscribe') {
+    return handleReminderUnsubscribe(request, env)
+  }
+  if (request.method === 'POST' && url.pathname === '/api/reminders/sms') {
+    return handleReminderStop(request, env)
+  }
+
   if (request.method === 'POST' && url.pathname === '/api/admin/grant-credits') {
     return handleAdminGrantCredits(request, env)
   }
@@ -9900,5 +10115,6 @@ export default {
     }
     ctx.waitUntil(sendScheduledShipmentEmails(env))
     ctx.waitUntil(sendReviewFollowUpEmails(env).catch((error) => console.error('review follow-ups failed', error)))
+    ctx.waitUntil(sendDueReminders(env).catch((error) => console.error('reminders failed', error)))
   },
 }

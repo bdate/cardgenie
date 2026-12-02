@@ -1,5 +1,5 @@
 {
   "version": 1,
-  "include": ["/gcu/*", "/GCU/*"],
+  "include": ["/gcu/*", "/GCU/*", "/welcome/*", "/reminders", "/reminders/*", "/account", "/account/*"],
   "exclude": []
 }

@@ -1,9 +1,20 @@
-// Cloudflare Pages Function. public/_routes.json limits it to /gcu/* and /GCU/*; everything else
-// is served as static files. Other spellings (e.g. /Gcu/) still work via the script in index.html.
+// Cloudflare Pages Function. public/_routes.json limits which paths reach this file.
+// Everything else is served as static files. Other /gcu spellings (e.g. /Gcu/) still
+// work via the script in index.html.
 const API_ORIGIN = 'https://api.card-genie.com'
+const REMINDER_WELCOME = /^\/welcome\/(gcu|brem|reminders)\/?$/i
+const REMINDERS_PAGE = /^\/reminders(?:\/plan)?\/?$/i
+const ACCOUNT_PAGE = /^\/account(?:\/(?:profile|recipients|scheduled|cards|credits|printed))?\/?$/i
 
-export const onRequestGet = async ({ request, next }) => {
-  const match = new URL(request.url).pathname.match(/^\/gcu\/0*(\d{1,10})\/?$/i)
+export const onRequestGet = async ({ request, env, next }) => {
+  const path = new URL(request.url).pathname
+  // Same page with or without the trailing slash. A static rewrite to index.html
+  // gets sent to the homepage, so this returns the app shell and leaves the address.
+  if (REMINDER_WELCOME.test(path) || REMINDERS_PAGE.test(path) || ACCOUNT_PAGE.test(path)) {
+    const shell = await env.ASSETS.fetch(new URL('/', request.url))
+    return new Response(shell.body, { status: 200, headers: shell.headers })
+  }
+  const match = path.match(/^\/gcu\/0*(\d{1,10})\/?$/i)
   if (!match) {
     return next()
   }

@@ -18,6 +18,9 @@ import {
   type LampGenieRealtimeSession,
 } from './lampGenieRealtime'
 import './App.css'
+import RemindersPanel from './Reminders'
+import { accountPageFromPath, accountPages, accountSectionLinks } from './accountPages'
+import { remindersPageFromPath, remindersPlanFromPath } from './reminderPartner'
 import {
   formatListPhone,
   holidaySpecialActive,
@@ -3417,9 +3420,6 @@ function App() {
   const [shipmentNotices, setShipmentNotices] = useState<Record<string, string>>({})
   const [isLoadingAccountHistory, setIsLoadingAccountHistory] = useState(false)
   const [accountHistoryError, setAccountHistoryError] = useState('')
-  const [showAllCreditEvents, setShowAllCreditEvents] = useState(false)
-  const [showAllCardActivity, setShowAllCardActivity] = useState(false)
-  const [showAllPrintOrders, setShowAllPrintOrders] = useState(false)
   const [expandCardActivity, setExpandCardActivity] = useState(false)
   const pendingCreatedSaveRef = useRef(false)
   const replaceCreatedCardIdRef = useRef('')
@@ -3806,7 +3806,6 @@ function App() {
   const [recipientNotice, setRecipientNotice] = useState('')
   const [isSavingRecipient, setIsSavingRecipient] = useState(false)
   const [recipientPhotoUrls, setRecipientPhotoUrls] = useState<Record<string, string>>({})
-  const [showAllRecipients, setShowAllRecipients] = useState(false)
   const [showKeepsakeForm, setShowKeepsakeForm] = useState(false)
   const [keepsakeShipTo, setKeepsakeShipTo] = useState<MailingAddress>(() => emptyMailingAddress())
   const [keepsakeEmail, setKeepsakeEmail] = useState('')
@@ -7057,19 +7056,25 @@ function App() {
   useEffect(() => {
     if (isRecipientView) return
     const params = new URLSearchParams(window.location.search)
-    const occasionParam = params.get('occasion')?.trim().slice(0, 40)
-    if (!occasionParam) return
-    params.delete('occasion')
+    const occasionParam = params.get('occasion')?.trim().slice(0, 60)
+    const toParam = params.get('to')?.trim().slice(0, 80)
+    if (!occasionParam && !toParam) return
+    if (occasionParam) params.delete('occasion')
+    if (toParam) params.delete('to')
     const nextQuery = params.toString()
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`)
-    updateDetails('occasion', occasionParam)
-    applyInvitationDefaults(occasionParam)
+    setDetails((current) => ({
+      ...current,
+      ...(toParam ? { recipientName: toParam } : {}),
+      ...(occasionParam ? { occasion: occasionParam } : {}),
+    }))
+    if (occasionParam) applyInvitationDefaults(occasionParam)
   }, [])
 
   // Welcome page C collects From / To / Occasion; it hands them over in storage, not the URL.
   useEffect(() => {
     if (isRecipientView) return
-    let handoff: { senderName?: string; recipientName?: string; occasion?: string; at?: number } | null = null
+    let handoff: { senderName?: string; recipientName?: string; occasion?: string; replace?: boolean; at?: number } | null = null
     try {
       handoff = JSON.parse(window.localStorage.getItem(welcomeHandoffStorageKey) || 'null')
       window.localStorage.removeItem(welcomeHandoffStorageKey)
@@ -7083,12 +7088,35 @@ function App() {
     setDetails((current) => ({
       ...current,
       senderName: current.senderName.trim() ? current.senderName : senderName,
-      recipientName: current.recipientName.trim() ? current.recipientName : recipientName,
-      occasion: current.occasion.trim() ? current.occasion : occasion,
+      recipientName: handoff.replace ? (recipientName || current.recipientName) : (current.recipientName.trim() ? current.recipientName : recipientName),
+      occasion: handoff.replace ? (occasion || current.occasion) : (current.occasion.trim() ? current.occasion : occasion),
     }))
     if (occasion) applyInvitationDefaults(occasion)
     focusFieldAfterRender('input[placeholder="Example: my daughter, my best friend"]')
   }, [])
+
+  useEffect(() => {
+    if (isRecipientView || !accountSession?.token) return
+    const params = new URLSearchParams(window.location.search)
+    const reminderId = params.get('r')
+    if (!reminderId) return
+    params.delete('r')
+    const nextQuery = params.toString()
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`)
+    void fetch(apiUrl(`/api/reminders/open?id=${encodeURIComponent(reminderId)}`), {
+      headers: { Authorization: `Bearer ${accountSession.token}` },
+    })
+      .then((response) => response.ok ? response.json() : null)
+      .then((reminder) => {
+        if (!reminder?.name) return
+        setDetails((current) => ({
+          ...current,
+          recipientName: reminder.name,
+          occasion: reminder.occasion || current.occasion,
+        }))
+      })
+      .catch(() => {})
+  }, [accountSession?.token, isRecipientView])
 
   useEffect(() => {
     if (isRecipientView) return
@@ -7615,8 +7643,6 @@ function App() {
     return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString()
   }
 
-  const accountActivityPreviewLimit = 5
-
   const creditEventDetail = (event: {
     note?: string
     label?: string
@@ -8101,13 +8127,15 @@ function App() {
   }
 
   const openAccountPage = async () => {
+    const page = accountPageFromPath(window.location.pathname)
+    if (page && page !== 'home') {
+      window.location.assign('/account')
+      return
+    }
     setShowAccountPage(true)
     setAdminView(null)
     setShowCreditMenu(false)
     setAccountHistoryError('')
-    setShowAllCreditEvents(false)
-    setShowAllCardActivity(false)
-    setShowAllPrintOrders(false)
     setActiveCoverThumbId(null)
     window.scrollTo({ top: 0, behavior: 'smooth' })
 
@@ -8234,6 +8262,37 @@ function App() {
     window.history.replaceState(window.history.state, '', url)
     void openAccountPage()
   }, [accountSession])
+
+  const onRemindersPlan = remindersPlanFromPath(window.location.pathname)
+  const onRemindersPath = remindersPageFromPath(window.location.pathname) || onRemindersPlan
+  const accountPage = accountPageFromPath(window.location.pathname)
+  const onAccountPath = accountPage !== null
+  const accountHome = !onAccountPath || accountPage === 'home'
+  const accountPageInfo = accountPages[onAccountPath ? accountPage : 'home']
+  const accountSessionPending =
+    onAccountPath && !accountSession && Boolean(window.localStorage.getItem(accountSessionStorageKey))
+
+  useEffect(() => {
+    if (!onRemindersPath && !onAccountPath) return
+    const previousTitle = document.title
+    document.title = `${onAccountPath ? accountPageInfo.title : onRemindersPlan ? 'Yearly plan' : 'Reminders'} | Card Genie`
+    return () => { document.title = previousTitle }
+  }, [onRemindersPath, onRemindersPlan, onAccountPath, accountPageInfo.title])
+
+  useEffect(() => {
+    if ((!onRemindersPath && !onAccountPath) || isRecipientView) return
+    const saved = window.localStorage.getItem(accountSessionStorageKey)
+    if (accountSession) {
+      setShowAccountPage(false)
+      return
+    }
+    if (!saved) setShowAccountPage(true)
+  }, [onRemindersPath, onAccountPath, accountSession, isRecipientView])
+
+  useEffect(() => {
+    if (!onAccountPath || !accountSession?.token) return
+    void loadAccountHistory(accountSession.token)
+  }, [onAccountPath, accountSession?.token])
 
   const openAdminAnalytics = async () => {
     if (!accountSession?.token || !isAdmin) {
@@ -12281,27 +12340,51 @@ function App() {
         )}
       </section>
 
-      {showAccountPage && !isRecipientView && (
+      {(showAccountPage || onAccountPath) && !isRecipientView && (
         <section
           className={`account-page${accountSession ? '' : ' is-signed-out'}`}
           aria-label={accountSession ? 'My account' : 'Sign in'}
         >
-          {accountSession ? (
+          {accountSessionPending ? (
+            <p>Loading your account…</p>
+          ) : accountSession ? (
+            <>
             <div className="panel-heading">
               <div>
-                <h2>My account</h2>
-                <p>Your cards, credits, and saved details.</p>
-                <p className="account-signed-in">
-                  Signed in as {formatPhoneNumberDisplay(accountSession.phoneE164)} ·{' '}
-                  <button className="text-action-link" type="button" onClick={() => void signOutAccount()}>
-                    Sign out
-                  </button>
-                </p>
+                <h2 id="account-heading">{accountPageInfo.title}</h2>
+                <p>{accountPageInfo.blurb}</p>
+                {accountHome && (
+                  <>
+                    <p className="account-signed-in">
+                      Signed in as {formatPhoneNumberDisplay(accountSession.phoneE164)} ·{' '}
+                      <button className="text-action-link" type="button" onClick={() => void signOutAccount()}>
+                        Sign out
+                      </button>
+                    </p>
+                  </>
+                )}
               </div>
-              <button className="secondary-button account-back" type="button" onClick={() => setShowAccountPage(false)}>
-                Back to card
-              </button>
+              {onAccountPath && !accountHome ? (
+                <a className="secondary-button account-back" href="/account">Back to account</a>
+              ) : onAccountPath ? (
+                <a className="secondary-button account-back" href="/?create=1">Back to card</a>
+              ) : (
+                <button className="secondary-button account-back" type="button" onClick={() => setShowAccountPage(false)}>
+                  Back to card
+                </button>
+              )}
             </div>
+            {accountHome && (
+              <nav className="account-page-links" aria-label="Your account">
+                {accountSectionLinks.map((link) => (
+                  <a key={link.href} href={link.href}>
+                    <span>{link.label}</span>
+                    <span className="account-page-link-detail">{link.detail}</span>
+                  </a>
+                ))}
+              </nav>
+            )}
+            </>
           ) : (
             <form
               className="account-gate"
@@ -12409,7 +12492,13 @@ function App() {
                   )}
                 </>
               )}
-              <button className="text-action-link account-gate-back" type="button" onClick={() => setShowAccountPage(false)}>
+              <button className="text-action-link account-gate-back" type="button" onClick={() => {
+                if (onRemindersPath || onAccountPath) {
+                  window.location.assign('/?create=1')
+                  return
+                }
+                setShowAccountPage(false)
+              }}>
                 ‹ Back to card
               </button>
             </form>
@@ -12432,7 +12521,7 @@ function App() {
           )}
           {accountSession && accountHistory && (
             <>
-              {isAdmin && (
+              {accountHome && isAdmin && (
                 <div className="account-block admin-links">
                   <h3>Admin</h3>
                   <div className="admin-link-row">
@@ -12534,8 +12623,8 @@ function App() {
                   </form>
                 </div>
               )}
+              {accountPage === 'profile' && (
               <div className="account-block account-profile-block">
-                <h3>Your details</h3>
                 <p className="field-help">
                   Saved so you don’t have to type them each time.
                 </p>
@@ -12621,7 +12710,7 @@ function App() {
                       disabled={isSavingAccountProfile}
                       aria-busy={isSavingAccountProfile}
                     >
-                      {isSavingAccountProfile ? 'Saving…' : 'Save details'}
+                      {isSavingAccountProfile ? 'Saving…' : 'Save'}
                     </button>
                     {accountProfileNotice && (
                       <p
@@ -12637,6 +12726,8 @@ function App() {
                   </div>
                 </form>
               </div>
+              )}
+              {accountHome && (
               <div className="account-summary">
                 <div>
                   <span>Credits now</span>
@@ -12655,8 +12746,9 @@ function App() {
                   <strong>{formatPhoneNumberDisplay(accountHistory.phoneE164 || accountSession?.phoneE164 || '')}</strong>
                 </div>
               </div>
+              )}
+              {accountPage === 'recipients' && (
               <div className="account-block account-recipients-block">
-                <h3>Your recipients</h3>
                 <p className="field-help">
                   Saved automatically when you send a card. Pick one in the “To” field to fill in their details.
                 </p>
@@ -12666,7 +12758,7 @@ function App() {
                 ) : (
                   <>
                     <div className="account-list">
-                      {(showAllRecipients ? savedRecipients : savedRecipients.slice(0, accountActivityPreviewLimit)).map(
+                      {savedRecipients.map(
                         (recipient) => {
                           const isEditing = editingRecipientId === recipient.id && recipientDraft
                           const contact = [
@@ -12911,25 +13003,19 @@ function App() {
                         },
                       )}
                     </div>
-                    {savedRecipients.length > accountActivityPreviewLimit && (
-                      <button
-                        className="text-action-link account-more-link"
-                        type="button"
-                        onClick={() => setShowAllRecipients((current) => !current)}
-                      >
-                        {showAllRecipients ? 'Show less' : `Show ${savedRecipients.length - accountActivityPreviewLimit} more`}
-                      </button>
-                    )}
                   </>
                 )}
               </div>
-              {(accountHistory.scheduledSends?.length || scheduledNotice) ? (
+              )}
+              {accountPage === 'scheduled' && (
                 <div className="account-block scheduled-block">
-                  <h3>Scheduled cards</h3>
                   {scheduledNotice && (
                     <p className="scheduled-notice" role="status">
                       {scheduledNotice}
                     </p>
+                  )}
+                  {(accountHistory.scheduledSends || []).length === 0 && !scheduledNotice && (
+                    <p>No cards are scheduled.</p>
                   )}
                   <div className="account-list">
                     {(accountHistory.scheduledSends || []).map((scheduled) => {
@@ -13033,10 +13119,10 @@ function App() {
                     })}
                   </div>
                 </div>
-              ) : null}
+              )}
+              {accountPage === 'cards' && (
               <div className="account-block">
                 <div className="account-block-heading">
-                  <h3>Cards and sends</h3>
                   {cardActivityItems.length > 0 && (
                     <button
                       className="text-action-link account-expand-link"
@@ -13056,10 +13142,7 @@ function App() {
                 ) : (
                   <>
                     <div className={`account-list${expandCardActivity ? ' is-expanded' : ''}`}>
-                      {(showAllCardActivity
-                        ? cardActivityItems
-                        : cardActivityItems.slice(0, accountActivityPreviewLimit)
-                      ).map((item) => (
+                      {cardActivityItems.map((item) => (
                         <div
                           className={[
                             'account-row',
@@ -13168,31 +13251,18 @@ function App() {
                         </div>
                       ))}
                     </div>
-                    {cardActivityItems.length > accountActivityPreviewLimit && (
-                      <button
-                        className="text-action-link account-more-link"
-                        type="button"
-                        onClick={() => setShowAllCardActivity((current) => !current)}
-                      >
-                        {showAllCardActivity
-                          ? 'Show less'
-                          : `Show ${cardActivityItems.length - accountActivityPreviewLimit} more`}
-                      </button>
-                    )}
                   </>
                 )}
               </div>
+              )}
+              {accountPage === 'credits' && (
               <div className="account-block">
-                <h3>Credit activity</h3>
                 {(accountHistory.creditEvents || []).length === 0 ? (
                   <p>No credit activity yet.</p>
                 ) : (
                   <>
                     <div className="account-list">
-                      {(showAllCreditEvents
-                        ? accountHistory.creditEvents || []
-                        : (accountHistory.creditEvents || []).slice(0, accountActivityPreviewLimit)
-                      ).map((event, index) => (
+                      {(accountHistory.creditEvents || []).map((event, index) => (
                         <div className="account-row" key={`${event.createdAt}-${index}`}>
                           <span className="account-row-title">{event.label}</span>
                           <span className="account-row-detail">{creditEventDetail(event)}</span>
@@ -13203,23 +13273,13 @@ function App() {
                         </div>
                       ))}
                     </div>
-                    {(accountHistory.creditEvents || []).length > accountActivityPreviewLimit && (
-                      <button
-                        className="text-action-link account-more-link"
-                        type="button"
-                        onClick={() => setShowAllCreditEvents((current) => !current)}
-                      >
-                        {showAllCreditEvents
-                          ? 'Show less'
-                          : `Show ${(accountHistory.creditEvents || []).length - accountActivityPreviewLimit} more`}
-                      </button>
-                    )}
                   </>
                 )}
               </div>
+              )}
+              {accountPage === 'printed' && (
               <div className="account-block">
                 <div className="account-block-heading">
-                  <h3>Printed cards</h3>
                   {printOrderItems.length > 0 && (
                     <button
                       className="text-action-link account-expand-link"
@@ -13239,10 +13299,7 @@ function App() {
                 ) : (
                   <>
                     <div className={`account-list${expandPrintOrders ? ' is-expanded' : ''}`}>
-                      {(showAllPrintOrders
-                        ? printOrderItems
-                        : printOrderItems.slice(0, accountActivityPreviewLimit)
-                      ).map((order) => (
+                      {printOrderItems.map((order) => (
                         <div
                           className={[
                             'account-row',
@@ -13306,21 +13363,11 @@ function App() {
                         </div>
                       ))}
                     </div>
-                    {printOrderItems.length > accountActivityPreviewLimit && (
-                      <button
-                        className="text-action-link account-more-link"
-                        type="button"
-                        onClick={() => setShowAllPrintOrders((current) => !current)}
-                      >
-                        {showAllPrintOrders
-                          ? 'Show less'
-                          : `Show ${printOrderItems.length - accountActivityPreviewLimit} more`}
-                      </button>
-                    )}
                   </>
                 )}
               </div>
-              {renderFeedbackPrompt('account')}
+              )}
+              {accountHome && renderFeedbackPrompt('account')}
             </>
           )}
         </section>
@@ -14856,7 +14903,26 @@ function App() {
         </section>
       )}
 
-      <section className={`workspace ${isRecipientView ? 'recipient-workspace' : ''} ${showProofPanel ? '' : 'is-form-only'} ${card && !detailsOpen ? 'is-details-collapsed' : ''} ${card && detailsOpen ? 'is-details-open' : ''} ${showAccountPage || adminView ? 'is-hidden' : ''}`.trim()}>
+      {onRemindersPath && !isRecipientView && !showAccountPage && (
+        <section className="account-page reminders-page" aria-labelledby="reminders-heading">
+          {accountSession ? (
+            <>
+              <div className="panel-heading">
+                <div>
+                  <h2 id="reminders-heading">{onRemindersPlan ? 'Yearly plan' : 'Reminders'}</h2>
+                  <p>{onRemindersPlan ? 'See what you get for $10 a year.' : 'Birthdays, anniversaries, and the other dates you want remembered.'}</p>
+                </div>
+                <a className="secondary-button account-back" href={onRemindersPlan ? '/reminders' : '/account'}>{onRemindersPlan ? 'Back to reminders' : 'Back to account'}</a>
+              </div>
+              <RemindersPanel apiUrl={apiUrl} token={accountSession.token} />
+            </>
+          ) : (
+            <p>Loading your dates…</p>
+          )}
+        </section>
+      )}
+
+      <section className={`workspace ${isRecipientView ? 'recipient-workspace' : ''} ${showProofPanel ? '' : 'is-form-only'} ${card && !detailsOpen ? 'is-details-collapsed' : ''} ${card && detailsOpen ? 'is-details-open' : ''} ${showAccountPage || adminView || onRemindersPath || onAccountPath ? 'is-hidden' : ''}`.trim()}>
         {!isRecipientView && (
           <form
             ref={createFormRef}
@@ -17605,7 +17671,7 @@ function App() {
           )}
         </section>}
       </section>
-      {!isRecipientView && !showProofPanel && !showAccountPage && !adminView && (
+      {!isRecipientView && !showProofPanel && !showAccountPage && !adminView && !onRemindersPath && !onAccountPath && (
         <section className="home-about" aria-labelledby="home-about-title">
           <h2 id="home-about-title">About Card Genie</h2>
           <p>
@@ -17633,6 +17699,7 @@ function App() {
               {accountButtonLabel}
             </button>
           )}
+          {!isRecipientView && <a href="/reminders">Reminders</a>}
           <button
             type="button"
             onClick={() => {

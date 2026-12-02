@@ -181,7 +181,7 @@ export default function Welcome() {
               </ul>}
             </label>
             {quickError && <p className="welcome-quick-error" role="alert">{quickError}</p>}
-            <button className="welcome-primary" type="submit">Start my card <span aria-hidden="true">↗</span></button>
+            <button className="welcome-primary welcome-start" type="submit">Start my card <span aria-hidden="true">→</span></button>
           </form>
           : <div className="welcome-hero-actions"><button className="welcome-primary" onClick={() => start()}>Create My Card <span aria-hidden="true">↗</span></button><a className="welcome-text-link" href="#examples">Take a peek first <span aria-hidden="true">↓</span></a></div>}
           <p className="welcome-reassurance">Free to create & preview. No sign-up to get started.</p>

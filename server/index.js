@@ -11,6 +11,7 @@ import {
 import { buildCoverContextBlock } from '../worker/cover-lettering.js'
 import { deliveryOpenName, HOLIDAY_LIST_MAX } from '../worker/holiday-list.js'
 import { googleSheetExportUrl } from '../worker/holiday-list-files.js'
+import { createMemoryReminderDb, performReminderAction } from '../worker/reminders.js'
 
 const COVER_IMAGE_SIZE = '1056x1472'
 const COVER_IMAGE_WIDTH = 1056
@@ -3080,6 +3081,43 @@ app.get('/api/admin/metrics', (req, res) => {
       amountPaidCents: emptySeries,
     },
   })
+})
+
+const localReminders = createMemoryReminderDb()
+
+const localReminderUser = async (req, res) => {
+  if (!isLocalDevAuthRequest(req)) {
+    res.status(404).json({ error: 'Reminders are only available on the deployed API.' })
+    return null
+  }
+  const token = readBearerToken(req)
+  const session = token ? localAccountSessions.get(token) : null
+  if (!session) {
+    res.status(401).json({ error: 'Confirm your mobile number to use reminders.' })
+    return null
+  }
+  const user = getLocalDevUser(session.phoneE164)
+  await localReminders.rememberUser({ id: session.userId, email: user?.email || '', phone: session.phoneE164 })
+  return session
+}
+
+const localReminderAction = (action) => async (req, res) => {
+  const session = await localReminderUser(req, res)
+  if (!session) return
+  const body = req.method === 'GET' ? req.query : (req.body || {})
+  const result = await performReminderAction(localReminders, session.userId, action, body)
+  res.status(result.status).json(result.body)
+}
+
+app.get('/api/reminders', localReminderAction('list'))
+app.get('/api/reminders/open', localReminderAction('open'))
+app.post('/api/reminders/settings', localReminderAction('settings'))
+app.post('/api/reminders/add', localReminderAction('add'))
+app.post('/api/reminders/update', localReminderAction('update'))
+app.post('/api/reminders/delete', localReminderAction('delete'))
+app.post('/api/reminders/import', localReminderAction('import'))
+app.post('/api/reminders/checkout', (_req, res) => {
+  res.status(503).json({ error: 'The yearly plan can be purchased on the live site.' })
 })
 
 app.post('/api/admin/grant-credits', (req, res) => {

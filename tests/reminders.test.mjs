@@ -1,0 +1,99 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { monthDaysDue, sendingIds } from '../worker/reminder-dates.js'
+import { buildReminderEmail, samplesForOccasion } from '../worker/reminder-email.js'
+import { addReminder, collectDueReminders, createMemoryReminderDb, importReminders, saveReminderSettings, updateReminder } from '../worker/reminders.js'
+import { existsSync } from 'node:fs'
+
+test('February 29 is reminded on February 28 in a common year', () => {
+  const due = monthDaysDue({ year: 2026, month: 2, day: 27 }, 1)
+  assert.deepEqual(due.map((item) => [item.month, item.day]), [[2, 28], [2, 29]])
+  const leap = monthDaysDue({ year: 2028, month: 2, day: 28 }, 0)
+  assert.deepEqual(leap.map((item) => [item.month, item.day]), [[2, 28]])
+})
+
+test('a paused date lets the next one send on the free plan', () => {
+  const reminders = Array.from({ length: 26 }, (_, index) => ({
+    id: `id-${index}`,
+    paused: index === 0,
+    createdAt: `2026-01-${String(index + 1).padStart(2, '0')}`,
+  }))
+  const sending = sendingIds(reminders, 25)
+  assert.equal(sending.has('id-0'), false)
+  assert.equal(sending.has('id-25'), true)
+  assert.equal(sending.size, 25)
+})
+
+test('the free list reminds 25 dates, and a repeat import does not duplicate them', async () => {
+  const db = createMemoryReminderDb()
+  const items = Array.from({ length: 26 }, (_, index) => ({
+    name: `Person ${index}`,
+    occasion: 'Birthday',
+    month: 1,
+    day: (index % 28) + 1,
+    year: 1980,
+  }))
+  const first = await importReminders(db, 'user-1', items)
+  assert.equal(first.added, 26)
+  assert.equal(first.leftOut, 0)
+  assert.equal(first.reminders.length, 26)
+  assert.equal(first.reminders.filter((row) => !row.paused).length, 25)
+  const again = await importReminders(db, 'user-1', items.slice(0, 25))
+  assert.equal(again.added, 0)
+  assert.equal(again.already, 25)
+  assert.equal(again.reminders.filter((row) => !row.paused).length, 25)
+  const duplicate = await addReminder(db, 'user-1', items[0])
+  assert.match(duplicate.error, /already on your list/)
+  const extra = await addReminder(db, 'user-1', { name: 'Extra', occasion: 'Birthday', month: 3, day: 3 })
+  assert.equal(extra.reminders.find((row) => row.name === 'Extra').paused, true)
+  const waiting = first.reminders.find((row) => row.paused)
+  const turnedOn = await updateReminder(db, 'user-1', { ...waiting, paused: false })
+  assert.match(turnedOn.error, /25 dates/)
+})
+
+test('a future occasion waits, and one timing has to stay on', async () => {
+  const db = createMemoryReminderDb()
+  await db.rememberUser({ id: 'user-2', email: 'alex@example.com', phone: '+15555550100' })
+  await addReminder(db, 'user-2', { name: 'Alex', occasion: 'Anniversary', month: 6, day: 1, year: 2030 })
+  const due = await collectDueReminders(db, new Date('2026-05-31T15:00:00Z'), {
+    cardUrl: (row) => `https://www.card-genie.com/?r=${row.id}`,
+    unsubscribeUrl: async () => '',
+  })
+  assert.equal(due.length, 0)
+  const off = await saveReminderSettings(db, 'user-2', { leadDayOf: false, leadDayBefore: false, leadWeekBefore: false })
+  assert.match(off.error, /at least one/)
+})
+
+test('a birthday reminder email shows six birthday cards and a clear invitation', async () => {
+  const db = createMemoryReminderDb()
+  await db.rememberUser({ id: 'user-3', email: 'nasser@example.com', phone: '' })
+  await addReminder(db, 'user-3', { name: 'Mindy Gaemi', occasion: 'Birthday', month: 6, day: 1, year: 1967 })
+  const due = await collectDueReminders(db, new Date('2026-05-31T15:00:00Z'), {
+    cardUrl: (row) => `https://www.card-genie.com/?create=1&r=${row.id}&to=${encodeURIComponent(row.name)}&occasion=${encodeURIComponent(row.occasion)}`,
+    unsubscribeUrl: async () => 'https://api.card-genie.com/api/reminders/unsubscribe',
+  })
+  assert.equal(due.length, 1)
+  assert.equal(due[0].subject, 'Mindy Gaemi turns 59 tomorrow')
+  assert.equal(due[0].channel, 'email')
+  assert.equal((due[0].html.match(/birthday-cards\/img\/[^"]+\.jpg/g) || []).length, 6)
+  assert.match(due[0].html, /Make Mindy a birthday card/)
+  assert.match(due[0].html, /June 1/)
+  assert.doesNotMatch(due[0].subject, /is tomorrow/)
+  for (const occasion of ['Birthday', 'Anniversary', 'Work anniversary', 'Sympathy', 'Graduation', 'Retirement', 'Thank you']) {
+    const gallery = samplesForOccasion(occasion)
+    assert.equal(gallery.files.length, 6)
+    for (const file of gallery.files) {
+      assert.equal(existsSync(new URL(`../public/${gallery.folder}/img/${file}`, import.meta.url)), true)
+    }
+  }
+  const sympathy = buildReminderEmail({
+    reminder: { name: 'Mindy Gaemi', occasion: 'Sympathy', month: 3, day: 23 },
+    offset: 1,
+    eventYear: 2027,
+    link: 'https://www.card-genie.com/',
+    stop: '',
+  })
+  assert.match(sympathy.subject, /sympathy is tomorrow/)
+  assert.match(sympathy.html, /sympathy-cards\/img\//)
+  assert.doesNotMatch(sympathy.html, /birthday-cards/)
+})

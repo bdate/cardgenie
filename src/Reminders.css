@@ -1,0 +1,45 @@
+.reminders { gap: 14px; }
+.reminders-plan-line { display: block; margin-top: 4px; }
+.reminders-plan-offer { display: grid; gap: 4px; justify-items: start; }
+.reminders-plan-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: stretch; }
+.reminders-plan-column { display: grid; align-content: start; gap: 8px; margin: 0; padding: 16px; border-radius: 16px; background: rgba(255, 248, 239, 0.55); border: 1px solid rgba(63, 155, 145, 0.28); }
+.reminders-plan-column.is-yearly { border-color: var(--gcu-orange, #f59e33); box-shadow: 0 0 0 3px rgba(245, 158, 51, 0.18); }
+.reminders-plan-column h3 { margin: 0; font-size: 1.15rem; }
+.reminders-plan-price { margin: 0; font-weight: 800; color: var(--gcu-grey, #5b6f66); }
+.reminders-plan-column ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.reminders-plan-column li { display: flex; gap: 8px; align-items: flex-start; font-weight: 700; }
+.reminders-plan-column li span { color: #1f7a72; font-weight: 800; }
+.reminders-plan-column li.is-missing { color: var(--gcu-grey, #5b6f66); font-weight: 600; }
+.reminders-plan-column li.is-missing span { color: #8a948c; }
+.reminders-plan-column .primary-button { margin-top: 8px; justify-self: start; }
+.reminders-plan-note, .reminders-field-note { display: block; margin: 0; font-size: 0.85rem; font-weight: 600; color: var(--gcu-grey, #5b6f66); }
+.reminders-settings, .reminders-add, .reminders-edit, .reminders-import { display: grid; gap: 10px; }
+.reminders-settings fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 10px 16px; }
+.reminders-settings legend { width: 100%; font-weight: 800; margin-bottom: 2px; }
+.reminders label { display: grid; gap: 4px; font-size: 0.92rem; font-weight: 700; }
+.reminders input:not([type='checkbox']):not([type='radio']),
+.reminders select { font: inherit; font-weight: 500; padding: 10px 12px; border: 1px solid rgba(63, 155, 145, 0.35); border-radius: 12px; background: #fff; }
+.reminders-settings fieldset label,
+.reminders label.reminders-consent,
+.reminders-review label { display: flex; flex-direction: row; align-items: flex-start; gap: 8px; font-weight: 600; }
+.reminders-add, .reminders-edit { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.reminders-add h4, .reminders-import h4, .reminders-add button, .reminders-edit button { grid-column: 1 / -1; }
+.reminders-add h4, .reminders-import h4 { margin: 8px 0 0; }
+.reminders-file { position: relative; width: fit-content; }
+.reminders-file input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.reminders-review { list-style: none; margin: 0; padding: 8px 2px; display: grid; gap: 6px; max-height: 280px; overflow: auto; }
+.reminders-review input { margin: 0; }
+.reminders-review label { font-weight: 600; grid-template-columns: auto 1fr; align-items: center; }
+.reminders-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.reminders-list li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid rgba(63, 155, 145, 0.16); }
+.reminders-list li div:first-child { display: grid; gap: 2px; }
+.reminders-list li span { color: var(--gcu-grey, #5b6f66); font-size: 0.9rem; }
+.reminders-row-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.reminders-list li.is-paused strong { opacity: 0.65; }
+.reminders-notice { margin: 0; font-weight: 700; }
+@media (max-width: 650px) {
+  .reminders-add, .reminders-edit { grid-template-columns: 1fr; }
+  .reminders-list li { display: grid; }
+  .reminders-plan-compare { grid-template-columns: 1fr; }
+  .reminders-plan-column.is-yearly { order: -1; }
+}

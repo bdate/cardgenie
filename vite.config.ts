@@ -30,7 +30,7 @@ export default defineConfig({
           })
         },
       },
-      '/c': 'http://localhost:8787',
+      '^/c/': 'http://localhost:8787',
     },
   },
 })
