@@ -4804,6 +4804,11 @@ select.is-placeholder option {
   background: linear-gradient(#fffdf6 70%, rgba(255, 253, 246, 0));
 }
 
+.admin-gallery-delete {
+  margin-right: auto;
+  font-weight: 400;
+}
+
 .admin-gallery-lightbox-toolbar:last-child {
   top: auto;
   bottom: 0;

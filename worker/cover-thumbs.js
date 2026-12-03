@@ -1,6 +1,6 @@
 /** Durable cover thumbnails for account history hover previews. */
 
-import { getAsset, hasAsset, putAsset } from './assets.js'
+import { deleteAsset, getAsset, hasAsset, putAsset } from './assets.js'
 import { MAX_THUMB_IMAGE_BYTES, checkDataImage, isOwnAssetUrl } from './image-safety.js'
 
 export const COVER_THUMB_MAX_EDGE = 320
@@ -22,6 +22,8 @@ export const getCoverThumbUrl = (request, env, cardId) => {
 }
 
 export const hasCoverThumb = async (env, cardId) => (cardId ? hasAsset(env, thumbAsset(cardId)) : false)
+
+export const deleteCoverThumb = (env, cardId) => (cardId ? deleteAsset(env, thumbAsset(cardId)) : Promise.resolve())
 
 export const putCoverThumbBytes = async (env, cardId, bytes, contentType = 'image/jpeg') => {
   if (!cardId || !bytes?.byteLength) {

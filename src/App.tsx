@@ -3760,6 +3760,7 @@ function App() {
     eventDetails?: string
   } | null>(null)
   const [isLoadingGalleryDetail, setIsLoadingGalleryDetail] = useState(false)
+  const [isDeletingGalleryCard, setIsDeletingGalleryCard] = useState(false)
   const [galleryCoverFailed, setGalleryCoverFailed] = useState(false)
   const gallerySwipeStartRef = useRef<{ x: number; y: number } | null>(null)
   const lastGeneratePhotoCountRef = useRef(0)
@@ -8549,6 +8550,51 @@ function App() {
     setGalleryDetail(null)
     setGalleryCoverFailed(false)
     setIsLoadingGalleryDetail(false)
+    setIsDeletingGalleryCard(false)
+  }
+
+  const deleteGalleryCard = async () => {
+    if (!accountSession?.token || !galleryDetail || isDeletingGalleryCard) {
+      return
+    }
+    const name = galleryDetail.recipientName?.trim() || 'this card'
+    const occasion = galleryDetail.occasion?.trim()
+    const label = occasion && name !== 'this card' ? `${name}'s ${occasion}` : occasion ? `this ${occasion}` : name
+    const sentNote = galleryDetail.sent ? ' This card was already sent.' : ''
+    if (!window.confirm(`Delete ${label} from the gallery?${sentNote}`)) {
+      return
+    }
+    const cardId = galleryDetail.id
+    setIsDeletingGalleryCard(true)
+    setCardGalleryNotice('')
+    try {
+      const response = await fetch(apiUrl('/api/admin/card-gallery/delete'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accountSession.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ id: cardId }),
+      })
+      const data = await getApiJson(response, 'Unable to delete this card.')
+      if (!response.ok) {
+        throw new Error(data.error || 'Unable to delete this card.')
+      }
+      const index = cardGalleryEntries.findIndex((entry) => entry.id === cardId)
+      const remaining = cardGalleryEntries.filter((entry) => entry.id !== cardId)
+      setCardGalleryEntries(remaining)
+      setCardGalleryTotal((current) => Math.max(0, current - 1))
+      const next = remaining[index] || remaining[index - 1]
+      if (next) {
+        openGalleryCard(next.id)
+      } else {
+        closeGalleryCard()
+      }
+    } catch (caughtError) {
+      setCardGalleryNotice(caughtError instanceof Error ? caughtError.message : 'Unable to delete this card.')
+    } finally {
+      setIsDeletingGalleryCard(false)
+    }
   }
 
   const shiftGalleryCard = (delta: number) => {
@@ -8569,8 +8615,19 @@ function App() {
     ? cardGalleryEntries.findIndex((entry) => entry.id === selectedGalleryCardId)
     : -1
 
-  const renderGalleryLightboxToolbar = () => (
+  const renderGalleryLightboxToolbar = (showDelete = false) => (
     <div className="admin-gallery-lightbox-toolbar">
+      {showDelete ? (
+        <button
+          className="text-action-link admin-gallery-delete"
+          type="button"
+          disabled={!galleryDetail || isLoadingGalleryDetail || isDeletingGalleryCard}
+          aria-busy={isDeletingGalleryCard}
+          onClick={() => void deleteGalleryCard()}
+        >
+          {isDeletingGalleryCard ? 'Deleting…' : 'Delete'}
+        </button>
+      ) : null}
       <button
         className="text-action-link"
         type="button"
@@ -14189,7 +14246,8 @@ function App() {
                   gallerySwipeStartRef.current = null
                 }}
               >
-                {renderGalleryLightboxToolbar()}
+                {renderGalleryLightboxToolbar(true)}
+                {cardGalleryNotice ? <div className="field-notice">{cardGalleryNotice}</div> : null}
                 {isLoadingGalleryDetail ? (
                   <p className="admin-gallery-lightbox-loading">
                     <span className="admin-gallery-spinner" aria-hidden="true" />

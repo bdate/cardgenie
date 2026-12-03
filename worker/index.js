@@ -82,6 +82,7 @@ import {
 import { USAGE_KINDS, getAdminCosts, recordUsage, smsSegmentCount } from './costs.js'
 import { buildReport, isLastDayOfMonth, pacificNow, weekStartDay } from './daily-report.js'
 import {
+  deleteCoverThumb,
   ensureCoverThumbForRecord,
   getCoverThumbBytes,
   getCoverThumbUrl,
@@ -9273,6 +9274,47 @@ const handleAdminCardHistory = async (request, env) => {
   return jsonResponse(request, env, { ok: true, retentionDays: 7, count: entries.length, entries })
 }
 
+/** Admin-only. Removes one card from the cover gallery, its saved cover, and any send still waiting. */
+const handleAdminDeleteGalleryCard = async (request, env) => {
+  const denied = await requireAdminAccess(request, env)
+  if (denied) {
+    return denied
+  }
+  if (!env.ACCOUNT_DB) {
+    return jsonResponse(request, env, { error: 'Account database unavailable.' }, 503)
+  }
+
+  const body = await request.json().catch(() => ({}))
+  const cardId = String(body.id || '').trim()
+  if (!isCardId(cardId)) {
+    return jsonResponse(request, env, { error: 'Invalid card id.' }, 400)
+  }
+
+  const row = await env.ACCOUNT_DB.prepare('SELECT id FROM cards WHERE id = ?').bind(cardId).first()
+  if (!row) {
+    return jsonResponse(request, env, { error: 'Card not found.' }, 404)
+  }
+
+  await env.ACCOUNT_DB.prepare('DELETE FROM cards WHERE id = ?').bind(cardId).run()
+  const now = new Date().toISOString()
+  try {
+    await env.ACCOUNT_DB.prepare(
+      `UPDATE scheduled_sends SET status = 'canceled', updated_at = ? WHERE card_id = ? AND status = 'scheduled'`,
+    )
+      .bind(now, cardId)
+      .run()
+  } catch (error) {
+    console.error('gallery delete schedule cleanup failed', error)
+  }
+  try {
+    await env.ACCOUNT_DB.prepare('DELETE FROM account_hidden_cards WHERE card_id = ?').bind(cardId).run()
+  } catch {
+    // Hidden-card cleanup is best effort.
+  }
+  await Promise.all([env.CARD_STORE?.delete(cardId), deleteCoverThumb(env, cardId).catch(() => {})])
+  return jsonResponse(request, env, { ok: true, id: cardId })
+}
+
 /** Admin cover gallery: every D1 card, latest first, with durable thumbs + optional inside text. */
 const handleAdminCardGallery = async (request, env) => {
   const denied = await requireAdminAccess(request, env)
@@ -10014,6 +10056,10 @@ const handleRequest = async (request, env, ctx) => {
 
   if (request.method === 'GET' && url.pathname === '/api/admin/card-gallery') {
     return handleAdminCardGallery(request, env)
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/admin/card-gallery/delete') {
+    return handleAdminDeleteGalleryCard(request, env)
   }
 
   return jsonResponse(request, env, { error: 'Not found' }, 404)
