@@ -49,7 +49,7 @@ button { font: inherit; }
 }
 .envelope-scene { position: relative; grid-template-rows: 320px auto; align-content: center; row-gap: 22px; }
 .envelope-scene .envelope { grid-row: 1; }
-.opening-stack { position: relative; grid-row: 1; width: min(520px, 88vw); height: 320px; isolation: isolate; }
+.opening-stack { position: relative; grid-row: 1; width: var(--envelope-w); height: 320px; isolation: isolate; }
 .opening-stack .envelope { width: 100%; height: 100%; }
 
 .envelope {
@@ -59,7 +59,7 @@ button { font: inherit; }
     linear-gradient(145deg, #fff8ef, #eaf8f6);
   --envelope-lining: linear-gradient(145deg, #e7ecea, #ccd4d1);
   --envelope-inside: linear-gradient(145deg, #f4f6f5, #e6ebe9);
-  position: relative; width: min(520px, 88vw); height: 320px;
+  position: relative; width: var(--envelope-w); height: 320px;
   transform-style: preserve-3d;
   box-shadow: 0 26px 35px rgba(63, 155, 145, 0.22);
   animation: floatIn 700ms ease both;
@@ -198,7 +198,7 @@ button { font: inherit; }
    holds the card, and a pocket layer with the envelope's V opening sits in front of it. Both ride
    along with the envelope's drop. Portrait cards are taller than the envelope, so they start lower
    and travel further. --card-w is shared with the cover/inside views so the card never resizes. */
-body { --card-w: 64%; --rise-start: 42%; --rise-peek: 36%; --rise-near: -46%; --rise-end: -50%; }
+body { --envelope-w: min(520px, 88vw); --card-w: 64%; --rise-start: 42%; --rise-peek: 36%; --rise-near: -46%; --rise-end: -50%; }
 body.is-landscape { --card-w: 90%; --rise-start: 14%; --rise-peek: 10%; --rise-near: -72%; --rise-end: -76%; }
 .card-sleeve, .envelope-pocket {
   position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none;
@@ -228,7 +228,7 @@ body.is-landscape { --card-w: 90%; --rise-start: 14%; --rise-peek: 10%; --rise-n
   100% { opacity: 1; transform: translateX(-50%) translateY(var(--rise-end)); }
 }
 .card-cover-frame, .open-card {
-  width: min(100%, calc((100svh - var(--card-reserve, 150px)) * var(--card-cover-width) / var(--card-cover-height)));
+  width: min(var(--envelope-w), 100%, calc((100svh - var(--card-reserve, 150px)) * var(--card-cover-width) / var(--card-cover-height)));
 }
 .envelope-ghost { position: absolute; margin: 0; z-index: 1; pointer-events: none; }
 
