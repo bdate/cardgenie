@@ -227,8 +227,14 @@ body.is-landscape { --card-w: 90%; --rise-start: 14%; --rise-peek: 10%; --rise-n
   84% { opacity: 1; transform: translateX(-50%) translateY(var(--rise-near)); }
   100% { opacity: 1; transform: translateX(-50%) translateY(var(--rise-end)); }
 }
-.card-cover-frame, .open-card {
-  width: min(var(--envelope-w), 100%, calc((100svh - var(--card-reserve, 150px)) * var(--card-cover-width) / var(--card-cover-height)));
+/* Landscape cards match the envelope's width. Portrait cards are as tall as the envelope is wide. */
+body.is-landscape .card-cover-frame,
+body.is-landscape .open-card {
+  width: min(var(--envelope-w), 100%);
+}
+body:not(.is-landscape) .card-cover-frame,
+body:not(.is-landscape) .open-card {
+  width: min(100%, calc(var(--envelope-w) * var(--card-cover-width) / var(--card-cover-height)));
 }
 .envelope-ghost { position: absolute; margin: 0; z-index: 1; pointer-events: none; }
 
