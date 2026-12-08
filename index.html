@@ -128,7 +128,7 @@
       // Fallback when /gcu/<card#> reaches the SPA instead of the Pages function;
       // swap in the GCU animation page the API serves, keeping this URL.
       ;(function () {
-        var m = location.pathname.match(/^\/gcu\/0*(\d{1,10})\/?$/i)
+        var m = location.pathname.match(/^\/gcu\/0*(\d{1,10})(?:\/go)?\/?$/i)
         if (!m) return
         window.__gcuTakeover = true
         var api = /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? 'http://127.0.0.1:8787' : 'https://api.card-genie.com'

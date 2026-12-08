@@ -1,7 +1,8 @@
 // www.card-genie.com/gcu/<card#> (any case; index.html loads this page from api.card-genie.com):
 // envelope reveal for a GreetingCardUniverse card.
-// The page opens as a GCU-style product page; "Send Card Digitally Now" builds the envelope reveal
-// and lets a signed-in Card Genie user send it by email or text (recipients open /gcu/<card#>?s=<id>).
+// /gcu/<card#> opens as a GCU-style product page. /gcu/<card#>/go skips that page and
+// starts the envelope reveal. "Send Card Digitally Now" on the product page does the same,
+// then lets a signed-in Card Genie user send it by email or text (recipients open /gcu/<card#>?s=<id>).
 // The worker scrapes the product once and keeps it in D1; the visitor's browser re-typesets the
 // inside message at print size (it needs canvas + web fonts) and uploads it to KV for next time.
 import { TEST_LOGIN_PHONE, ensureAccountUser, getAccountForSession } from './account-db.js'
@@ -28,6 +29,9 @@ export const matchGcuPath = (pathname) => {
   if (tab) return { pid: tab[1], action: 'tab', id: tab[2] }
   const giftInside = pathname.match(/^\/gcu\/0*(\d{1,10})\/gift\/([A-Za-z0-9]{6,24})\/inside\.jpg$/i)
   if (giftInside) return { pid: giftInside[1], action: 'gift-inside', id: giftInside[2] }
+  // Same card page as /gcu/<pid>. The browser starts the animation because the address ends in /go.
+  const go = pathname.match(/^\/gcu\/0*(\d{1,10})\/go\/?$/i)
+  if (go) return { pid: go[1], action: 'page', id: null }
   const m = pathname.match(/^\/gcu\/0*(\d{1,10})(?:\/(info|preview|inside|inside\.jpg|send|gift)(?:\/([A-Za-z0-9]{6,24}))?)?\/?$/i)
   return m ? { pid: m[1], action: (m[2] || 'page').toLowerCase(), id: m[3] || null } : null
 }

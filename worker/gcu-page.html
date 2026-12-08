@@ -724,6 +724,8 @@ const API = `${API_ORIGIN}/gcu/${PID}`;
 const KNOWN_TITLE = "__TITLE__";
 const KNOWN_INFO = "__INFO__";
 const GIFT_ID = (new URLSearchParams(location.search).get("s") || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 24);
+// /gcu/<card#>/go opens the envelope. The address without /go stays the product page.
+const DIRECT = /\/go\/?$/i.test(location.pathname);
 const stage = document.getElementById("stage");
 const after = document.getElementById("after");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -1839,16 +1841,25 @@ function productLoading(message, error = false) {
 // ---------- Sender: build + play, then the send form ----------
 let sendCard = null;
 // The send flow is its own history step, so the browser's Back button returns to the card details.
+// /go is already that step, so Back returns to the page that opened it.
 let inSendStep = false;
-const backToProduct = () => (inSendStep ? history.back() : renderProduct());
+const backToProduct = () => {
+  if (DIRECT) {
+    if (history.length > 1) history.back();
+    else location.replace(`/gcu/${PID}`);
+    return;
+  }
+  if (inSendStep) history.back();
+  else renderProduct();
+};
 window.addEventListener("popstate", () => {
-  if (!inSendStep) return;
+  if (DIRECT || !inSendStep) return;
   inSendStep = false;
   renderProduct();
 });
 async function startSendFlow() {
   if (!inSendStep) {
-    history.pushState({ ...(history.state || {}), gcuStep: "send" }, "");
+    if (!DIRECT) history.pushState({ ...(history.state || {}), gcuStep: "send" }, "");
     inSendStep = true;
   }
   window.scrollTo(0, 0);
@@ -2023,7 +2034,7 @@ function showSendForm() {
     form.busy = `buy:${packId}`; renderAccount(); notice("");
     try {
       saveDraft();
-      const { res, data } = await postJson("/api/billing/checkout-session", { packId, returnPath: `/gcu/${PID}` }, form.session.token);
+      const { res, data } = await postJson("/api/billing/checkout-session", { packId, returnPath: `/gcu/${PID}${DIRECT ? "/go" : ""}` }, form.session.token);
       if (res.status === 401) { localStorage.removeItem(SESSION_KEY); form.session = null; throw new Error("Confirm your mobile number again to buy credits."); }
       if (!res.ok || !data.url) throw new Error(data.error || "Couldn’t open checkout. Please try again.");
       location.assign(data.url);
@@ -2270,16 +2281,21 @@ async function openGift() {
   }
 }
 
+const openCard = () => {
+  if (DIRECT) return startSendFlow();
+  renderProduct();
+  if (BILLING) startSendFlow();
+};
 if (GIFT_ID) {
   openGift();
 } else if (KNOWN_INFO) {
   productInfo = KNOWN_INFO;
-  renderProduct();
-  if (BILLING) startSendFlow();
+  openCard();
 } else {
-  productLoading(`Loading GCU Card# ${PID}…`);
+  if (DIRECT) showLoader(`Creating animation for GCU Card# ${PID}`, KNOWN_TITLE);
+  else productLoading(`Loading GCU Card# ${PID}…`);
   getInfo()
-    .then((info) => { productInfo = info; renderProduct(); if (BILLING) startSendFlow(); })
+    .then((info) => { productInfo = info; openCard(); })
     .catch((err) => productLoading(err.message || "Something went wrong.", true));
 }
 </script>

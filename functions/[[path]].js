@@ -14,7 +14,8 @@ export const onRequestGet = async ({ request, env, next }) => {
     const shell = await env.ASSETS.fetch(new URL('/', request.url))
     return new Response(shell.body, { status: 200, headers: shell.headers })
   }
-  const match = path.match(/^\/gcu\/0*(\d{1,10})\/?$/i)
+  // /gcu/<card#> is the product page. /gcu/<card#>/go is the same page and starts the animation.
+  const match = path.match(/^\/gcu\/0*(\d{1,10})(?:\/go)?\/?$/i)
   if (!match) {
     return next()
   }

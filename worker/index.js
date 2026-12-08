@@ -4014,7 +4014,7 @@ const handleCreateCheckoutSession = async (request, env) => {
       ? `&resume=${encodeURIComponent(resumeCardId)}`
       : ''
   // Greeting Card Universe card pages buy credits without leaving for Card Genie.
-  const gcuReturnPath = /^\/gcu\/\d{1,12}$/.test(String(body.returnPath || '')) ? String(body.returnPath) : ''
+  const gcuReturnPath = /^\/gcu\/\d{1,12}(?:\/go)?$/.test(String(body.returnPath || '')) ? String(body.returnPath) : ''
   const successUrl = gcuReturnPath ? `${appUrl}${gcuReturnPath}?billing=success` : `${appUrl}/?billing=success${resumeQuery}`
   const cancelUrl = gcuReturnPath ? `${appUrl}${gcuReturnPath}?billing=cancel` : `${appUrl}/?billing=cancel${resumeQuery}`
 
