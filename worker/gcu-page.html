@@ -1879,7 +1879,6 @@ async function startSendFlow() {
     sendCard = { ...card, originalInside: card.inside, inside: edit.blob ? edit.url : card.inside, to: "You", from: "Greeting Card Universe" };
     after.innerHTML = "";
     startAnimation(sendCard, {
-      autoPlay: true,
       top: `<button class="gcu-back" type="button" data-back>‹ Back to card details</button>`,
       onSettled: showSendForm,
     });
