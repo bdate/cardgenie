@@ -22,6 +22,8 @@ test('custom cover layout keeps GCU’s default wording and photo flag', () => {
     },
   })
   assert.equal(layout.photo, true)
+  assert.equal(layout.windows.length, 1)
+  assert.equal(layout.windows[0].left, 598)
   assert.equal(layout.texts[0].text, 'LITTLE ROSE OF TEXAS')
   assert.equal(layout.texts[0].top, 458)
   assert.equal(parseCoverPage('<img id="cover_img" src="https://example.com/a.png">'), null)

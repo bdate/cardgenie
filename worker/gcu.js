@@ -9,6 +9,7 @@ import { TEST_LOGIN_PHONE, ensureAccountUser, getAccountForSession } from './acc
 import { getAsset, putAsset } from './assets.js'
 import { fetchCoverLayout } from './gcu-cover.js'
 import pageHtml from './gcu-page.html'
+import sendCardPanelSource from '../shared/send-card-panel.txt'
 
 const SITE = 'https://www.greetingcarduniverse.com'
 // Bump when the browser-side inside renderer changes so stored inside images are rebuilt.
@@ -68,6 +69,8 @@ const SEND_COLUMNS = {
   artist_id: 'INTEGER',
   artist_store_id: 'INTEGER',
   artist_payout_cents: 'INTEGER NOT NULL DEFAULT 0',
+  copy_to: 'TEXT',
+  send_at: 'TEXT',
 }
 
 const addMissingColumns = async (db, table, columns) => {
@@ -484,7 +487,7 @@ const readJpeg = (value) => {
 }
 
 const loadCover = async (env, pid) => {
-  const key = `gcu-cover:${pid}`
+  const key = `gcu-cover:2:${pid}`
   try {
     const cached = env.CARD_STORE ? await env.CARD_STORE.get(key, 'json') : null
     if (cached?.art && cached.preview) return cached
@@ -508,6 +511,7 @@ const handleCover = async (env, pid) => {
     art: `/gcu/${pid}/cover.png`,
     preview: layout.preview,
     texts: layout.texts,
+    windows: Array.isArray(layout.windows) ? layout.windows : [],
     photo: layout.photo,
   })
 }
@@ -591,15 +595,31 @@ const handlePage = async (env, pid, origin) => {
   // A fully cached card renders the product page without waiting on /info.
   const info = row && row.details_version >= DETAILS_VERSION ? rowInfo(row) : null
   if (info) await db.prepare('UPDATE gcu_cards SET views = views + 1 WHERE pid = ?').bind(pid).run().catch(() => {})
+  if (typeof sendCardPanelSource !== 'string' || !sendCardPanelSource.includes('SendCardPanel')) {
+    throw new Error('GCU send panel did not load')
+  }
   const page = pageHtml
     .replaceAll('__PID__', pid)
     .replace('"__API__"', JSON.stringify(origin))
     .replace('"__APP__"', JSON.stringify(appUrl(env)))
     .replace('"__TITLE__"', inlineJson(row?.title || ''))
     .replace('"__INFO__"', inlineJson(info))
+    .replace('/*__SEND_CARD_PANEL__*/', () => sendCardPanelSource)
   return new Response(page, {
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' },
   })
+}
+
+const MIN_SEND_LEAD_MS = 2 * 60 * 1000
+const MAX_SEND_LEAD_MS = 366 * 24 * 60 * 60 * 1000
+
+export const parseSendAt = (value) => {
+  if (value == null || value === '') return null
+  const at = Date.parse(String(value))
+  if (!Number.isFinite(at)) throw new Error('Choose a date and time to send this card.')
+  if (at < Date.now() + MIN_SEND_LEAD_MS) throw new Error('Choose a time at least a few minutes from now.')
+  if (at > Date.now() + MAX_SEND_LEAD_MS) throw new Error('Choose a time within the next year.')
+  return new Date(at).toISOString()
 }
 
 const SEND_ID_ALPHABET = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -620,13 +640,17 @@ const cleanName = (value, label, required) => {
   return name
 }
 
-const giftCopy = ({ fromName, toName, shareUrl, imageUrl, title, escapeHtml }) => {
-  const toFirst = toName.split(' ')[0]
-  const openLine = toFirst ? `${toFirst}, open the card ${fromName} sent you.` : `Open the card ${fromName} sent you.`
+const giftCopy = ({ fromName, toName, shareUrl, imageUrl, title, escapeHtml, forSender = false }) => {
+  const toFirst = String(toName || '').split(' ')[0]
+  const openLine = forSender
+    ? `Here’s the card you sent${toName ? ` to ${toName}` : ''}.`
+    : toFirst
+      ? `${toFirst}, open the card ${fromName} sent you.`
+      : `Open the card ${fromName} sent you.`
   return {
     fromName: 'Greeting Card Universe',
     smsBrand: 'gcu',
-    subject: `${fromName} sent you a card`,
+    subject: forSender ? 'Copy of the card you sent' : `${fromName} sent you a card`,
     text: `${openLine} ${shareUrl}`,
     html: `
       <div style="font-family: Arial, sans-serif; color: #302632; line-height: 1.5;">
@@ -637,6 +661,81 @@ const giftCopy = ({ fromName, toName, shareUrl, imageUrl, title, escapeHtml }) =
         <p style="margin-top: 18px; color: #666; font-size: 13px;">Sent with <a href="${SITE}/" style="color:#666;">Greeting Card Universe</a></p>
       </div>
     `,
+  }
+}
+
+const refundGcuCharge = async (db, userId, pid) => {
+  await db
+    .prepare(
+      `UPDATE users SET credit_balance = credit_balance + ?, paid_credit_balance = MIN(paid_credit_balance, credit_balance) + ?,
+         credits_spent = MAX(0, credits_spent - ?), updated_at = ? WHERE id = ?`,
+    )
+    .bind(SEND_CREDIT_COST, SEND_CREDIT_COST, SEND_CREDIT_COST, new Date().toISOString(), userId)
+    .run()
+  const user = await db
+    .prepare('SELECT credit_balance, MIN(paid_credit_balance, credit_balance) AS paid FROM users WHERE id = ?')
+    .bind(userId)
+    .first()
+  await db
+    .prepare(
+      `INSERT INTO credit_events (id, user_id, created_at, kind, reason, credits_delta, balance_after, actor_type, payment_id, note)
+       VALUES (?, ?, ?, 'grant', 'card_send_refund', ?, ?, 'user', NULL, ?)`,
+    )
+    .bind(crypto.randomUUID(), userId, new Date().toISOString(), SEND_CREDIT_COST, user?.credit_balance ?? 0, `GCU Card# ${pid}`)
+    .run()
+    .catch((error) => console.error('gcu credit event', error))
+  return { total: user?.credit_balance ?? 0, paid: Math.max(0, user?.paid ?? 0) }
+}
+
+const deliverGcuMessage = async (env, deps, message) => {
+  const copy = giftCopy(message)
+  if (message.method === 'email') await deps.sendEmailDelivery({ env, to: message.destination, copy })
+  else await deps.sendTextDelivery({ env, to: message.destination, copy })
+  return copy
+}
+
+// Sends cards whose shopper chose Send later. The 5-minute cron calls this.
+export const deliverDueGcuSends = async (env, deps) => {
+  const db = env.ACCOUNT_DB
+  if (!db || !deps?.sendEmailDelivery || !deps?.sendTextDelivery) return
+  await ensureTable(db)
+  const now = new Date().toISOString()
+  const origin = String(env.SHARE_BASE_URL || env.PUBLIC_API_URL || 'https://api.card-genie.com').replace(/\/$/, '')
+  const { results } = await db
+    .prepare(`SELECT * FROM gcu_sends WHERE status = 'scheduled' AND send_at IS NOT NULL AND send_at <= ? ORDER BY send_at LIMIT 20`)
+    .bind(now)
+    .all()
+  for (const row of results || []) {
+    const claim = await db.prepare(`UPDATE gcu_sends SET status = 'sending' WHERE id = ? AND status = 'scheduled'`).bind(row.id).run()
+    if (!claim.meta?.changes) continue
+    const shareUrl = `${appUrl(env)}/gcu/${row.pid}?s=${row.id}`
+    try {
+      const card = await getRow(db, row.pid)
+      const imageUrl = row.custom_cover ? `${origin}/gcu/${row.pid}/gift/${row.id}/cover.jpg` : card?.image3d_url || card?.front_url || ''
+      const message = {
+        method: row.method,
+        destination: row.destination,
+        fromName: row.from_name,
+        toName: row.to_name || '',
+        shareUrl,
+        imageUrl,
+        title: card?.title || '',
+        escapeHtml: deps.escapeHtml,
+      }
+      await deliverGcuMessage(env, deps, message)
+      if (row.copy_to) {
+        try {
+          await deps.sendEmailDelivery({ env, to: row.copy_to, copy: giftCopy({ ...message, forSender: true }) })
+        } catch (error) {
+          console.error('gcu scheduled sender copy', row.id, error)
+        }
+      }
+      await db.prepare(`UPDATE gcu_sends SET status = 'sent' WHERE id = ?`).bind(row.id).run()
+    } catch (error) {
+      console.error('gcu scheduled send', row.id, error)
+      await refundGcuCharge(db, row.user_id, row.pid)
+      await db.prepare(`UPDATE gcu_sends SET status = 'failed', error = ? WHERE id = ?`).bind(String(error?.message || error).slice(0, 500), row.id).run()
+    }
   }
 }
 
@@ -652,11 +751,13 @@ const handleSend = async (request, env, pid, deps, url) => {
   if (!method) return json({ error: 'Choose email or text delivery.' }, 400)
   if (method === 'text' && body.recipientConsentConfirmed !== true) return json({ error: 'Check the box to send this card by text.' }, 400)
 
-  let destination, fromName, toName
+  let destination, fromName, toName, copyTo, sendAt
   try {
     destination = method === 'email' ? deps.normalizeEmailAddress(String(body.destination || '')) : deps.normalizePhoneNumber(String(body.destination || ''))
     fromName = cleanName(body.fromName, 'your name', true)
     toName = cleanName(body.toName, 'their name', false)
+    copyTo = body.copyTo ? deps.normalizeEmailAddress(String(body.copyTo)) : ''
+    sendAt = parseSendAt(body.sendAt)
   } catch (error) {
     return json({ error: error.message }, 400)
   }
@@ -743,40 +844,64 @@ const handleSend = async (request, env, pid, deps, url) => {
   await db
     .prepare(
       `INSERT INTO gcu_sends (id, pid, user_id, method, destination, from_name, to_name, note, status, created_at,
-         custom_message, signature, custom_inside, custom_cover, artist, artist_url, artist_id, artist_store_id, artist_payout_cents)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         custom_message, signature, custom_inside, custom_cover, artist, artist_url, artist_id, artist_store_id, artist_payout_cents, copy_to)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(id, pid, session.userId, method, destination, fromName, toName || null, note || null, now,
       insideBytes ? customMessage || null : null, insideBytes ? signature || null : null, insideBytes ? 1 : 0, coverBytes ? 1 : 0,
-      row.artist || null, row.artist_url || null, row.artist_id ?? null, row.artist_store_id ?? null, artistPayoutCents)
+      row.artist || null, row.artist_url || null, row.artist_id ?? null, row.artist_store_id ?? null, artistPayoutCents, copyTo || null)
     .run()
 
   const coverUrl = coverBytes ? `${url.origin}/gcu/${pid}/gift/${id}/cover.jpg` : ''
-  const copy = giftCopy({ fromName, toName, shareUrl, imageUrl: coverUrl || row.image3d_url || row.front_url, title: row.title, escapeHtml: deps.escapeHtml })
+  const message = {
+    method,
+    destination,
+    fromName,
+    toName,
+    shareUrl,
+    imageUrl: coverUrl || row.image3d_url || row.front_url,
+    title: row.title,
+    escapeHtml: deps.escapeHtml,
+  }
   try {
     if (insideBytes) await putAsset(env, sendInsideAsset(id), insideBytes, 'image/jpeg')
     if (coverBytes) await putAsset(env, sendCoverAsset(id), coverBytes, 'image/jpeg')
-    if (method === 'email') await deps.sendEmailDelivery({ env, to: destination, copy })
-    else await deps.sendTextDelivery({ env, to: destination, copy })
+    if (sendAt) {
+      await db.prepare(`UPDATE gcu_sends SET status = 'scheduled', send_at = ? WHERE id = ?`).bind(sendAt, id).run()
+      return json({
+        ok: true,
+        scheduled: true,
+        sendAt,
+        shareUrl,
+        deliveredTo: destination,
+        creditBalance: balance.total,
+        paidCreditBalance: balance.paid,
+        message: `Card scheduled for ${destination}. ${SEND_CREDIT_COST} credits used.`,
+      })
+    }
+    await deliverGcuMessage(env, deps, message)
   } catch (error) {
     console.error('gcu send', pid, error)
-    await db
-      .prepare(
-        `UPDATE users SET credit_balance = credit_balance + ?, paid_credit_balance = MIN(paid_credit_balance, credit_balance) + ?,
-           credits_spent = MAX(0, credits_spent - ?), updated_at = ? WHERE id = ?`,
-      )
-      .bind(SEND_CREDIT_COST, SEND_CREDIT_COST, SEND_CREDIT_COST, new Date().toISOString(), session.userId)
-      .run()
-    balance = await creditEvent(SEND_CREDIT_COST, 'grant', 'card_send_refund')
+    balance = await refundGcuCharge(db, session.userId, pid)
     await db.prepare(`UPDATE gcu_sends SET status = 'failed', error = ? WHERE id = ?`).bind(String(error?.message || error).slice(0, 500), id).run()
     const what = method === 'email' ? 'Email' : 'Text'
     return json({ error: `${what} delivery isn’t working right now, so your credits weren’t used. Please try again in a few minutes.`, creditBalance: balance.total, paidCreditBalance: balance.paid }, 502)
+  }
+  let copyFailed = false
+  if (copyTo) {
+    try {
+      await deps.sendEmailDelivery({ env, to: copyTo, copy: giftCopy({ ...message, forSender: true }) })
+    } catch (error) {
+      console.error('gcu sender copy', pid, error)
+      copyFailed = true
+    }
   }
   await db.prepare(`UPDATE gcu_sends SET status = 'sent' WHERE id = ?`).bind(id).run()
   return json({
     ok: true,
     shareUrl,
     deliveredTo: destination,
+    copyFailed,
     creditBalance: balance.total,
     paidCreditBalance: balance.paid,
     message: `Card sent to ${destination}. ${SEND_CREDIT_COST} credits used.`,

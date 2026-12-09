@@ -677,12 +677,17 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
 .cover-editor textarea { min-height: 52px; text-align: center; font-weight: 700; resize: vertical; }
 .cover-editor .cover-note { margin: 6px 0 0; color: var(--gcu-grey); font-size: 0.82rem; font-weight: 600; }
 .cover-editor .cover-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+.cover-group + .cover-group { margin-top: 18px; }
 .cover-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 14px; }
 .cover-tabs button {
   border: 1px solid var(--gcu-dark-teal); border-radius: 999px; padding: 8px 14px;
   background: #fff; color: var(--gcu-dark-teal); font-weight: 800; cursor: pointer;
 }
 .cover-tabs button.is-selected { background: var(--gcu-dark-teal); color: #fff; }
+@media (max-width: 430px) {
+  .cover-tabs { gap: 6px; }
+  .cover-tabs button { padding: 8px 10px; font-size: 0.92rem; }
+}
 
 /* ---------- Send form (after the envelope plays) ---------- */
 #after { width: min(680px, 100%); }
@@ -691,11 +696,44 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
   box-shadow: 0 18px 44px rgba(63, 155, 145, 0.16), 0 0 0 1px rgba(63, 155, 145, 0.12);
   animation: floatIn 500ms ease both;
 }
-.send-panel h2, .gift-note h2 { margin: 0; font-family: "Playfair Display", Georgia, serif; font-size: 1.5rem; color: var(--gcu-ink); }
+.send-panel h2, .gift-note h2 { margin: 0 0 12px; font-family: "Playfair Display", Georgia, serif; font-size: 1.5rem; color: var(--gcu-ink); }
 .send-sub { margin: 4px 0 14px; color: var(--gcu-grey); font-size: 0.9rem; }
-.send-method { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin-bottom: 12px; border-radius: 999px; padding: 4px; background: #eef6f5; }
-.send-method button { border: 0; border-radius: 999px; padding: 9px 10px; background: transparent; color: var(--gcu-dark-teal); font-weight: 800; cursor: pointer; }
-.send-method button.is-selected { background: #fff; color: var(--gcu-ink); box-shadow: 0 2px 8px rgba(63, 155, 145, 0.22); }
+.delivery-kicker {
+  display: block; margin: 0 0 10px; color: var(--gcu-dark-teal); font-size: 0.72rem; font-weight: 900;
+  letter-spacing: 0.12em; text-transform: uppercase;
+}
+.mode-toggle.choice-radios { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 22px; margin: 0 0 14px; }
+.mode-toggle.choice-radios button {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 0; border: 0; background: none;
+  color: var(--gcu-ink); font-size: 0.92rem; font-weight: 650; cursor: pointer; white-space: nowrap;
+}
+.mode-toggle.choice-radios button::before {
+  content: ""; flex: none; width: 18px; height: 18px; box-sizing: border-box; border: 2px solid #b9c9c6;
+  border-radius: 50%; background: #fff;
+}
+.mode-toggle.choice-radios button.is-selected { font-weight: 750; }
+.mode-toggle.choice-radios button.is-selected::before { border: 5px solid var(--gcu-dark-teal); }
+.send-timing { display: grid; gap: 10px; margin: 4px 0 12px; }
+.send-later-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; max-width: 420px; }
+.send-later-help { grid-column: 1 / -1; margin: 0; color: var(--gcu-grey); font-size: 0.86rem; font-weight: 600; }
+.delivery-recipient-field { position: relative; }
+.delivery-recipient-label-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.delivery-add-recipient { margin: 0 0 12px; }
+.text-action-link {
+  display: inline-block; padding: 0; border: 0; background: none; color: var(--gcu-dark-teal);
+  font: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 0.18em; cursor: pointer;
+}
+.send-panel label.sender-copy { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-weight: 750; }
+.send-panel label.sender-copy input { width: 18px; height: 18px; margin: 0; }
+.default-warn { margin: 0 0 14px; padding: 14px; border-radius: 16px; background: #fff8f3; border: 1px solid rgba(245, 158, 51, 0.55); }
+.default-warn-title { margin: 0 0 6px; color: var(--gcu-ink); font-weight: 800; }
+.default-warn p { margin: 0 0 8px; }
+.default-warn ul { margin: 0; padding: 0; list-style: none; max-height: 180px; overflow: auto; }
+.default-warn li { margin: 0 0 8px; }
+.default-warn-where { display: block; color: var(--gcu-grey); font-size: 0.78rem; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+.default-warn-text { display: block; margin-top: 2px; white-space: pre-wrap; font-weight: 700; }
+.default-warn-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.default-warn-actions .send-submit, .default-warn-actions .send-secondary { width: auto; flex: 1 1 140px; min-height: 46px; }
 .send-panel label { display: grid; gap: 4px; margin-bottom: 10px; color: var(--gcu-ink); font-size: 0.86rem; font-weight: 700; }
 .send-panel label small { color: var(--gcu-grey); font-weight: 600; }
 .send-panel input:not([type="checkbox"]), .send-panel textarea {
@@ -707,6 +745,7 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
 .send-panel input:focus, .send-panel textarea:focus { outline: 2px solid rgba(245, 158, 51, 0.6); outline-offset: 1px; }
 .send-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .send-panel label.sms-consent { display: flex; align-items: flex-start; gap: 8px; color: var(--gcu-dark-grey); font-size: 0.8rem; font-weight: 500; line-height: 1.4; }
+.sms-consent-links { display: block; margin-top: 4px; }
 .sms-consent input { margin-top: 2px; width: 18px; height: 18px; flex: none; accent-color: var(--gcu-dark-teal); }
 .sms-consent a, .send-account a { color: var(--gcu-dark-teal); font-weight: 700; }
 .send-account { margin: 4px 0 10px; padding: 12px 14px; border-radius: 14px; background: #f3faf9; font-size: 0.86rem; }
@@ -733,9 +772,7 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
 .btn-spinner.on-light { border-color: rgba(245, 158, 51, 0.3); border-top-color: var(--gcu-orange); }
 .send-account .buy-packs-fine { margin: 0; color: var(--gcu-grey); font-size: 0.85em; }
 .send-account .account-links button { border: 0; padding: 0; background: none; color: var(--gcu-dark-teal); font: inherit; font-weight: 700; cursor: pointer; }
-.msg-edit { margin-bottom: 14px; }
-.msg-toggle { width: 100%; }
-.msg-edit textarea { min-height: 120px; text-align: center; }
+.inside-editor textarea { min-height: 120px; text-align: center; }
 .msg-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -2px 0 0; font-size: 0.82rem; }
 .msg-status { color: var(--gcu-grey); }
 .link-btn { flex: none; border: 0; padding: 0; background: none; color: var(--gcu-dark-teal); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -763,6 +800,9 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
 <body>
 <main id="stage"></main>
 <div id="after"></div>
+<script type="module">
+/*__SEND_CARD_PANEL__*/
+</script>
 <script>
 const PID = "__PID__";
 const API_ORIGIN = "__API__";
@@ -1825,7 +1865,7 @@ const customCover = (info) => /cover photo|cover text/i.test(info?.customize || 
 // Custom-front cards only. The photo and message tools appear after the card is revealed.
 const cover = {
   layout: null, art: null, holes: [], photos: [], photoPlace: [], textPlace: null, textBounds: [],
-  ready: false, pending: null, url: "", blob: null, refreshTimer: 0, tab: 0,
+  ready: false, pending: null, url: "", blob: null, refreshTimer: 0, photoTab: 0, textTab: 0,
 };
 function findHoles(img) {
   const w = img.naturalWidth, h = img.naturalHeight;
@@ -1864,7 +1904,27 @@ function findHoles(img) {
     }
   }
   holes.sort((a, b) => a.y - b.y || a.x - b.x);
-  return holes.slice(0, 4);
+  return holes.slice(0, 6);
+}
+function orderHoles(holes, windows) {
+  const list = holes.slice(0, 6);
+  const boxes = (Array.isArray(windows) ? windows : []).slice(0, 6);
+  if (!boxes.length || !list.length) return list;
+  const used = new Set();
+  const ordered = [];
+  for (const box of boxes) {
+    const cx = box.left + box.width / 2;
+    const cy = box.top + box.height / 2;
+    let best = -1;
+    let bestD = Infinity;
+    list.forEach((hole, i) => {
+      if (used.has(i)) return;
+      const d = (hole.x + hole.w / 2 - cx) ** 2 + (hole.y + hole.h / 2 - cy) ** 2;
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    if (best >= 0) { used.add(best); ordered.push(list[best]); }
+  }
+  return ordered;
 }
 const coverFontCss = (name, px) => name === "Poster" || !FONTS[name]
   ? `${px}px Anton, Impact, "Arial Narrow", sans-serif`
@@ -1952,33 +2012,40 @@ function showLiveCover() {
   bindCoverDrag(canvas);
 }
 const coverFontNames = () => ["Poster", ...Object.keys(FONTS)];
-function coverSlots() {
-  return [
-    ...cover.holes.map((_, i) => ({ kind: "photo", i })),
-    ...(cover.textPlace || []).map((_, i) => ({ kind: "text", i })),
-  ];
-}
-function coverTabMode() {
-  return cover.holes.length > 1 || (cover.textPlace || []).length > 1;
-}
-function coverTabLabel(slot) {
-  if (slot.kind === "photo") return cover.holes.length > 1 ? `Photo ${slot.i + 1}` : "Photo";
-  return (cover.textPlace || []).length > 1 ? `Message ${slot.i + 1}` : "Message";
-}
-function selectCoverTab(index) {
-  const slots = coverSlots();
-  if (!slots.length) return;
-  cover.tab = Math.max(0, Math.min(slots.length - 1, index));
+function selectCoverPart(kind, index) {
+  const count = kind === "photo" ? cover.holes.length : (cover.textPlace || []).length;
+  if (!count || (kind !== "photo" && kind !== "text")) return;
+  const n = Math.max(0, Math.min(count - 1, index));
+  if (kind === "photo") cover.photoTab = n;
+  else cover.textTab = n;
   const root = after.querySelector(".cover-editor");
   if (!root) return;
-  root.querySelectorAll("[data-cover-tab]").forEach((btn) => {
-    const on = Number(btn.dataset.coverTab) === cover.tab;
+  root.querySelectorAll(`[data-cover-tab^="${kind}:"]`).forEach((btn) => {
+    const on = btn.dataset.coverTab === `${kind}:${n}`;
     btn.classList.toggle("is-selected", on);
     btn.setAttribute("aria-selected", String(on));
   });
-  root.querySelectorAll("[data-cover-pane]").forEach((pane) => {
-    pane.hidden = Number(pane.dataset.coverPane) !== cover.tab;
+  root.querySelectorAll(`[data-cover-pane^="${kind}:"]`).forEach((pane) => {
+    pane.hidden = pane.dataset.coverPane !== `${kind}:${n}`;
   });
+}
+function coverGroup(kind) {
+  const count = kind === "photo" ? cover.holes.length : (cover.textPlace || []).length;
+  if (!count) return "";
+  const many = count > 1;
+  const selected = Math.max(0, Math.min(count - 1, kind === "photo" ? cover.photoTab || 0 : cover.textTab || 0));
+  const tabs = many ? `<div class="cover-tabs" role="tablist" aria-label="${kind === "photo" ? "Photos" : "Messages"}">${
+    Array.from({ length: count }, (_, i) => {
+      const on = i === selected;
+      const label = kind === "photo" ? `Photo ${i + 1}` : `Message ${i + 1}`;
+      return `<button type="button" role="tab" data-cover-tab="${kind}:${i}" aria-selected="${on}"${on ? ' class="is-selected"' : ""}>${esc(label)}</button>`;
+    }).join("")
+  }</div>` : "";
+  const panes = Array.from({ length: count }, (_, i) => {
+    const body = kind === "photo" ? photoFields(i, !many) : textFields(i, !many);
+    return many ? `<div class="cover-pane" data-cover-pane="${kind}:${i}" role="tabpanel"${i === selected ? "" : " hidden"}>${body}</div>` : body;
+  }).join("");
+  return `<div class="cover-group">${tabs}${panes}</div>`;
 }
 function photoFields(i, showLabel) {
   return `<div class="cover-item">
@@ -2017,22 +2084,12 @@ function textFields(i, showLabel) {
     </div>`;
 }
 function coverEditorHtml() {
-  const slots = coverSlots();
-  if (!slots.length) return "";
-  const tabs = coverTabMode();
-  const selected = Math.max(0, Math.min(slots.length - 1, cover.tab || 0));
-  const panes = slots.map((slot, n) => {
-    const body = slot.kind === "photo" ? photoFields(slot.i, !tabs) : textFields(slot.i, !tabs);
-    return tabs ? `<div class="cover-pane" data-cover-pane="${n}" role="tabpanel"${n === selected ? "" : " hidden"}>${body}</div>` : body;
-  }).join("");
-  const tabBar = tabs ? `<div class="cover-tabs" role="tablist" aria-label="Cover parts">${slots.map((slot, n) => {
-    const on = n === selected;
-    return `<button type="button" role="tab" data-cover-tab="${n}" aria-selected="${on}"${on ? ' class="is-selected"' : ""}>${esc(coverTabLabel(slot))}</button>`;
-  }).join("")}</div>` : "";
+  const body = `${coverGroup("photo")}${coverGroup("text")}`;
+  if (!body) return "";
   return `<section class="send-panel cover-editor" aria-labelledby="coverEditTitle">
       <h2 id="coverEditTitle">Personalize the cover</h2>
       <p class="send-sub">Drag a photo or the words on the cover above.</p>
-      ${tabBar}${panes}
+      ${body}
     </section>`;
 }
 function syncCoverFields() {
@@ -2069,8 +2126,8 @@ async function ensureCover() {
       if (!res.ok) return;
       const layout = await res.json();
       const art = await loadImage(`${API_ORIGIN}${layout.art}`, true);
-      const holes = layout.photo ? findHoles(art) : [];
-      const texts = Array.isArray(layout.texts) ? layout.texts : [];
+      const holes = layout.photo ? orderHoles(findHoles(art), layout.windows) : [];
+      const texts = (Array.isArray(layout.texts) ? layout.texts : []).slice(0, 6);
       if (!holes.length && !texts.length) return;
       cover.layout = { ...layout, texts };
       cover.art = art;
@@ -2116,10 +2173,8 @@ function bindCoverDrag(canvas) {
       if (pi == null) return;
       drag = { kind: "photo", i: pi, x: p.x, y: p.y, ox: cover.photoPlace[pi].x, oy: cover.photoPlace[pi].y };
     }
-    if (coverTabMode()) {
-      const n = coverSlots().findIndex((slot) => slot.kind === drag.kind && slot.i === drag.i);
-      if (n >= 0) selectCoverTab(n);
-    }
+    const count = drag.kind === "photo" ? cover.holes.length : (cover.textPlace || []).length;
+    if (count > 1) selectCoverPart(drag.kind, drag.i);
     canvas.setPointerCapture(e.pointerId);
     canvas.style.cursor = "grabbing";
     e.preventDefault();
@@ -2367,68 +2422,119 @@ const applyCredits = (data) => {
   if (typeof data.paidCreditBalance === "number") form.credits = data.paidCreditBalance;
   if (typeof data.creditBalance === "number") { form.total = data.creditBalance; localStorage.setItem(CREDITS_KEY, String(data.creditBalance)); }
 };
-const form = { method: "email", session: readSession(), credits: null, total: null, codeSent: false, busy: "", buyOpen: false };
+const form = { method: "email", timing: "now", session: readSession(), credits: null, total: null, codeSent: false, busy: "", buyOpen: false, keepDefaults: false };
 const normalizeMessage = (s) => s.replace(/\r/g, "").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).join("\n").trim();
 // The sender's edits to the inside message; kept while they stay on this card.
 const edit = { original: "", message: "", signature: "", open: false, blob: null, url: "", pending: null, seq: 0 };
 
 function showSendForm() {
   if (after.querySelector("#sendTitle")) return;
+  const panel = globalThis.SendCardPanel;
   after.innerHTML = `${cover.ready ? coverEditorHtml() : ""}
+    <section class="send-panel inside-editor" aria-labelledby="insideEditTitle">
+      <h2 id="insideEditTitle">Personalize the Inside</h2>
+      <label><span>Message inside the card</span><textarea id="msgText" rows="5" maxlength="${MAX_MESSAGE_CHARS}"></textarea></label>
+      <label><span>Sign it <small>(optional)</small></span><input id="msgSig" maxlength="60" autocomplete="off" placeholder="Love, Alex"></label>
+      <p class="msg-actions"><span class="msg-status" id="msgStatus" aria-live="polite"></span><button type="button" class="link-btn" data-reset-msg>Reset to original</button></p>
+    </section>
     <section class="send-panel" aria-labelledby="sendTitle">
-      <h2 id="sendTitle">Send this card</h2>
-      <p class="send-sub one-line">They’ll get a link to open this card.</p>
-      <div class="msg-edit">
-        <button type="button" class="send-secondary msg-toggle" data-edit-msg ${edit.open ? "hidden" : ""}>✎ Edit the message inside</button>
-        <div class="msg-fields" ${edit.open ? "" : "hidden"}>
-          <label><span>Message inside the card</span><textarea id="msgText" rows="5" maxlength="${MAX_MESSAGE_CHARS}"></textarea></label>
-          <label><span>Sign it <small>(optional)</small></span><input id="msgSig" maxlength="60" autocomplete="off" placeholder="Love, Alex"></label>
-          <p class="msg-actions"><span class="msg-status" id="msgStatus" aria-live="polite"></span><button type="button" class="link-btn" data-reset-msg>Reset to original</button></p>
-        </div>
-      </div>
-      <div class="send-method" role="radiogroup" aria-label="Send by">
-        <button type="button" role="radio" data-method="email">Email</button>
-        <button type="button" role="radio" data-method="text">Text message</button>
-      </div>
-      <div class="send-row">
-        <label><span>To <small>(their name, optional)</small></span><input id="sendTo" maxlength="40" autocomplete="off" placeholder="Jamie"></label>
-        <label><span>From <small>(your name)</small></span><input id="sendFrom" maxlength="40" autocomplete="name" placeholder="Alex"></label>
-      </div>
-      <label><span data-dest-label>Their email</span><input id="sendDest" autocomplete="off"></label>
-      <label class="sms-consent" hidden>
-        <input type="checkbox" id="sendConsent">
-        <span>OK to text them this card — one message, no marketing. Msg &amp; data rates may apply. Reply STOP to opt out, HELP for help.
-          <a href="${esc(APP_URL)}/privacy/index.html" target="_blank" rel="noopener">Privacy</a> · <a href="${esc(APP_URL)}/terms/index.html" target="_blank" rel="noopener">Terms</a></span>
-      </label>
+      ${panel.deliveryPanelHtml({ includeMail: false, appUrl: APP_URL, esc })}
+      <div id="defaultWarnSlot"></div>
       <div class="send-account" id="sendAccount"></div>
       <p class="send-notice" id="sendNotice" role="alert"></p>
       <button class="send-submit" type="button" id="sendSubmit">Send card</button>
-      <p class="send-cost">${SEND_COST} GCU Credits to Send</p>
+      <p class="send-cost" id="sendCost">${SEND_COST} GCU Credits to Send</p>
     </section>`;
   if (cover.ready) syncCoverFields();
   const $ = (s) => after.querySelector(s);
   const notice = (t, ok = false) => { const n = $("#sendNotice"); n.textContent = t; n.classList.toggle("is-ok", ok); };
+  const clearWarn = () => { form.keepDefaults = false; const slot = $("#defaultWarnSlot"); if (slot) slot.innerHTML = ""; };
+  const recipientCount = () => after.querySelectorAll("[data-dest]").length;
+  const sendCost = () => SEND_COST * Math.max(1, recipientCount());
+  const recipientRow = (value = "") => `<label class="delivery-recipient-field">
+      <span class="delivery-recipient-label-row"><span data-dest-label></span><button type="button" class="text-action-link delivery-recipient-remove" data-remove-recipient hidden>${esc(panel.SEND_PANEL_COPY.removeRecipient)}</button></span>
+      <input data-dest value="${esc(value)}" autocomplete="off">
+    </label>`;
+  const syncRecipients = () => {
+    const rows = [...after.querySelectorAll("[data-dest]")];
+    const many = rows.length > 1;
+    const text = form.method === "text";
+    const one = text ? panel.SEND_PANEL_COPY.recipientPhone : panel.SEND_PANEL_COPY.recipientEmail;
+    rows.forEach((input, index) => {
+      const label = input.closest("label")?.querySelector("[data-dest-label]");
+      if (label) label.textContent = many ? `${one} ${index + 1}` : one;
+      const remove = input.closest("label")?.querySelector("[data-remove-recipient]");
+      if (remove) remove.hidden = !many;
+      Object.assign(input, text
+        ? { type: "tel", inputMode: "tel", placeholder: panel.SEND_PANEL_COPY.phonePlaceholder }
+        : { type: "email", inputMode: "email", placeholder: panel.SEND_PANEL_COPY.emailPlaceholder });
+    });
+    const add = $("[data-add-recipient]");
+    if (add) add.hidden = rows.length >= 6;
+    const cost = $("#sendCost");
+    if (cost) cost.textContent = rows.length > 1 ? `${sendCost()} GCU Credits to Send · ${SEND_COST} each` : `${SEND_COST} GCU Credits to Send`;
+  };
+  const pad = (n) => String(n).padStart(2, "0");
+  const laterDefault = () => {
+    const when = new Date(Date.now() + 60 * 60 * 1000);
+    when.setMinutes(0, 0, 0);
+    if (when.getTime() < Date.now() + 5 * 60 * 1000) when.setHours(when.getHours() + 1);
+    return when;
+  };
+  const chosenSendAt = () => {
+    if (form.timing !== "later") return "";
+    const date = $("#sendDate").value;
+    const time = $("#sendTime").value;
+    if (!date || !time) return "";
+    const when = new Date(`${date}T${time}`);
+    return Number.isNaN(when.getTime()) ? "" : when.toISOString();
+  };
+  const updateLaterHelp = () => {
+    const help = $("#sendLaterHelp");
+    if (!help || form.timing !== "later") return;
+    const iso = chosenSendAt();
+    if (!iso) { help.textContent = "Choose a date and time."; return; }
+    const when = new Date(iso);
+    if (when.getTime() < Date.now() + 2 * 60 * 1000) { help.textContent = "Choose a time at least a few minutes from now."; return; }
+    help.textContent = `We’ll send it ${when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}. Credits are used now.`;
+  };
+  const setTiming = (timing) => {
+    form.timing = timing === "later" ? "later" : "now";
+    after.querySelectorAll("[data-timing]").forEach((b) => { const on = b.dataset.timing === form.timing; b.classList.toggle("is-selected", on); b.setAttribute("aria-checked", on); });
+    $("#sendLaterFields").hidden = form.timing !== "later";
+    if (form.timing === "later" && !$("#sendDate").value) {
+      const when = laterDefault();
+      $("#sendDate").value = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}`;
+      $("#sendTime").value = `${pad(when.getHours())}:${pad(when.getMinutes())}`;
+    }
+    const btn = $("#sendSubmit");
+    if (btn && !btn.disabled) btn.textContent = form.timing === "later" ? "Schedule card" : "Send card";
+    updateLaterHelp();
+  };
   const setMethod = (m) => {
-    form.method = m;
-    after.querySelectorAll("[data-method]").forEach((b) => { const on = b.dataset.method === m; b.classList.toggle("is-selected", on); b.setAttribute("aria-checked", on); });
-    const dest = $("#sendDest");
-    $("[data-dest-label]").textContent = m === "email" ? "Their email" : "Their phone number";
-    Object.assign(dest, m === "email"
-      ? { type: "email", inputMode: "email", placeholder: "jamie@example.com", autocomplete: "off" }
-      : { type: "tel", inputMode: "tel", placeholder: "(925) 555-1234", autocomplete: "off" });
-    $(".sms-consent").hidden = m !== "text";
+    form.method = m === "text" || m === "list" ? m : "email";
+    clearWarn();
+    after.querySelectorAll("[data-method]").forEach((b) => { const on = b.dataset.method === form.method; b.classList.toggle("is-selected", on); b.setAttribute("aria-checked", on); });
+    const listMode = form.method === "list";
+    $("[data-delivery-direct]").hidden = listMode;
+    $("[data-delivery-list]").hidden = !listMode;
+    $("#sendSubmit").hidden = listMode;
+    $("#sendCost").hidden = listMode;
+    $(".sms-consent").hidden = form.method !== "text";
+    syncRecipients();
     notice("");
   };
+  $("#recipientList").innerHTML = recipientRow();
   const renderAccount = () => {
     const box = $("#sendAccount");
     if (form.session) {
       const credits = form.credits == null ? "" : `${form.credits} GCU credit${form.credits === 1 ? "" : "s"} in account`;
-      const low = form.credits != null && form.credits < SEND_COST;
+      const low = form.credits != null && form.credits < sendCost();
       const freeOnly = form.total != null && form.credits != null && form.total > form.credits;
       box.innerHTML = `<p class="ok"><span class="check" aria-hidden="true">✓</span>Phone confirmed: ${esc(formatPhone(form.session.phoneE164))}</p>
         ${credits ? `<p class="credits">${esc(credits)}</p>` : ""}
         ${freeOnly ? `<p class="credits credits-note">Free credits can’t be used for Greeting Card Universe cards.</p>` : ""}
-        ${low && !form.buyOpen ? `<p style="margin:6px 0 0">You need ${SEND_COST} credits to send.</p><button class="send-secondary buy-open" type="button" data-buy-open>Buy credits</button>` : ""}
+        ${low && !form.buyOpen ? `<p style="margin:6px 0 0">You need ${sendCost()} credits to send.</p><button class="send-secondary buy-open" type="button" data-buy-open>Buy credits</button>` : ""}
         ${form.buyOpen ? `<div class="buy-packs">
           <p class="buy-packs-title">Choose credits <small>(${SEND_COST} credits per card)</small></p>
           ${CREDIT_PACKS.map((p) => `<button type="button" class="buy-pack" data-buy-pack="${p.id}" ${form.busy ? "disabled" : ""}>
@@ -2463,8 +2569,11 @@ function showSendForm() {
   };
   const saveDraft = () => {
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
-      method: form.method, to: $("#sendTo").value, from: $("#sendFrom").value, dest: $("#sendDest").value,
-      consent: $("#sendConsent").checked, message: edit.message, signature: edit.signature, editOpen: edit.open,
+      method: form.method, timing: form.timing, to: $("#sendTo").value, from: $("#sendFrom").value,
+      dests: [...after.querySelectorAll("[data-dest]")].map((el) => el.value),
+      consent: $("#sendConsent").checked, copy: $("#sendCopy").checked, copyEmail: $("#sendCopyEmail").value,
+      date: $("#sendDate").value, time: $("#sendTime").value,
+      message: edit.message, signature: edit.signature,
       paidBefore: form.credits ?? 0,
     }));
   };
@@ -2486,18 +2595,25 @@ function showSendForm() {
     try { draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null"); } catch {}
     sessionStorage.removeItem(DRAFT_KEY);
     if (!draft) return null;
-    setMethod(draft.method === "text" ? "text" : "email");
+    setMethod(draft.method === "text" || draft.method === "list" ? draft.method : "email");
     $("#sendTo").value = draft.to || "";
     $("#sendFrom").value = draft.from || "";
-    $("#sendDest").value = draft.dest || "";
+    const dests = Array.isArray(draft.dests) ? draft.dests : [draft.dest || ""];
+    $("#recipientList").innerHTML = (dests.length ? dests : [""]).slice(0, 6).map((value) => recipientRow(value)).join("");
+    syncRecipients();
     $("#sendConsent").checked = Boolean(draft.consent);
+    $("#sendCopy").checked = Boolean(draft.copy);
+    $("#sendCopyEmail").value = draft.copyEmail || "";
+    $("[data-copy-field]").hidden = !draft.copy;
+    if (draft.timing === "later") {
+      $("#sendDate").value = draft.date || "";
+      $("#sendTime").value = draft.time || "";
+      setTiming("later");
+    }
     previewNames();
     if (typeof draft.message === "string" && (normalizeMessage(draft.message) !== edit.original || String(draft.signature || "").trim())) {
       $("#msgText").value = draft.message;
       $("#msgSig").value = draft.signature || "";
-      edit.open = true;
-      $("[data-edit-msg]").hidden = true;
-      $(".msg-fields").hidden = false;
       redraw();
     }
     return draft;
@@ -2552,21 +2668,50 @@ function showSendForm() {
     } catch (err) { notice(err.message); }
     form.busy = ""; renderAccount();
   };
+  const unchangedLines = () => panel.unchangedDefaultLines({
+    cover: cover.ready ? (cover.textPlace || []).map((place, index) => ({
+      label: cover.textPlace.length > 1 ? `Cover message ${index + 1}` : "Cover",
+      original: cover.layout.texts[index]?.text || "",
+      current: place.text,
+      kind: "cover",
+      index,
+    })) : [],
+    inside: { label: "Inside", original: edit.original, current: $("#msgText").value },
+  });
+  const showDefaultWarn = (lines) => {
+    $("#defaultWarnSlot").innerHTML = panel.defaultTextWarningHtml(lines, esc);
+    $("#defaultWarnSlot").scrollIntoView({ block: "nearest" });
+  };
   const submit = async () => {
+    if (form.method === "list") return notice("Saved lists are sent from Card Genie. Choose Email or Text to send from this page.");
     const method = form.method;
-    const destRaw = $("#sendDest").value.trim();
+    const dests = [...after.querySelectorAll("[data-dest]")].map((el) => el.value.trim()).filter(Boolean);
     const fromName = $("#sendFrom").value.trim();
     const toName = $("#sendTo").value.trim();
-    if (method === "email" && !validEmail(destRaw)) return notice("Enter their email address, like jamie@example.com.");
-    if (method === "text" && phoneDigits(destRaw).length !== 10) return notice("Enter their 10-digit US cellphone number, like (925) 555-1234.");
+    const copyOn = $("#sendCopy").checked;
+    const copyEmail = $("#sendCopyEmail").value.trim();
+    if (!dests.length) return notice(method === "email" ? "Enter their email address, like jamie@example.com." : "Enter their 10-digit US cellphone number, like (925) 555-1234.");
+    if (dests.length < recipientCount()) return notice(method === "email" ? "Enter an email for each recipient." : "Enter a phone number for each recipient.");
+    if (method === "email" && dests.some((dest) => !validEmail(dest))) return notice("Enter their email address, like jamie@example.com.");
+    if (method === "text" && dests.some((dest) => phoneDigits(dest).length !== 10)) return notice("Enter their 10-digit US cellphone number, like (925) 555-1234.");
     if (!fromName) return notice("Enter your name so they know who it’s from.");
+    if (copyOn && !validEmail(copyEmail)) return notice("Enter your email for the copy, like your-email@example.com.");
     if (method === "text" && !$("#sendConsent").checked) return notice("Check the box to send this card by text.");
+    if (form.timing === "later") {
+      const iso = chosenSendAt();
+      if (!iso) return notice("Choose a date and time.");
+      if (new Date(iso).getTime() < Date.now() + 2 * 60 * 1000) return notice("Choose a time at least a few minutes from now.");
+    }
+    const defaults = unchangedLines();
+    if (defaults.length && !form.keepDefaults) return showDefaultWarn(defaults);
     if (!form.session) return notice("Confirm your mobile number before sending. We’ll text you a one-time code.");
-    if (form.credits != null && form.credits < SEND_COST) return notice(`Sending uses ${SEND_COST} credits and you have ${form.credits}. Buy more credits to send.`);
+    const cost = SEND_COST * dests.length;
+    if (form.credits != null && form.credits < cost) return notice(`Sending uses ${cost} credits and you have ${form.credits}. Buy more credits to send.`);
     const btn = $("#sendSubmit");
     btn.disabled = true;
-    btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span>Sending…`;
+    btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span>${form.timing === "later" ? "Scheduling…" : "Sending…"}`;
     notice("");
+    $("#defaultWarnSlot").innerHTML = "";
     try {
       await edit.pending;
       const inside = edit.blob ? await new Promise((resolve, reject) => {
@@ -2577,21 +2722,37 @@ function showSendForm() {
       }) : undefined;
       const composed = await composedFront();
       const coverData = composed?.blob ? await blobToData(composed.blob) : "";
-      const { res, data } = await postJson(`/gcu/${PID}/send`, {
-        method, destination: destRaw, fromName, toName, recipientConsentConfirmed: method === "text" ? true : undefined,
-        ...(inside ? { inside, message: edit.message, signature: edit.signature } : {}),
-        ...(coverData ? { cover: coverData } : {}),
-      }, form.session.token);
-      applyCredits(data);
-      if (res.status === 401) { localStorage.removeItem(SESSION_KEY); form.session = null; renderAccount(); }
-      if (!res.ok) { renderAccount(); throw new Error(data.error || "Couldn’t send the card. Please try again."); }
-      const shown = method === "email" ? data.deliveredTo : formatPhone(data.deliveredTo);
+      const sent = [];
+      let last = null;
+      for (let i = 0; i < dests.length; i += 1) {
+        const destination = dests[i];
+        const { res, data } = await postJson(`/gcu/${PID}/send`, {
+          method, destination, fromName, toName, recipientConsentConfirmed: method === "text" ? true : undefined,
+          ...(copyOn && i === 0 ? { copyTo: copyEmail } : {}),
+          ...(form.timing === "later" ? { sendAt: chosenSendAt() } : {}),
+          ...(inside ? { inside, message: edit.message, signature: edit.signature } : {}),
+          ...(coverData ? { cover: coverData } : {}),
+        }, form.session.token);
+        applyCredits(data);
+        last = data;
+        if (res.status === 401) { localStorage.removeItem(SESSION_KEY); form.session = null; renderAccount(); }
+        if (!res.ok) {
+          renderAccount();
+          const done = sent.length ? ` Sent ${sent.length} of ${dests.length}.` : "";
+          throw new Error((data.error || "Couldn’t send the card. Please try again.") + done);
+        }
+        sent.push(data);
+      }
+      const shown = sent.map((data) => method === "email" ? data.deliveredTo : formatPhone(data.deliveredTo)).join(", ");
+      const used = SEND_COST * sent.length;
+      const when = form.timing === "later" && last?.sendAt ? new Date(last.sendAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
+      const copyNote = sent.some((data) => data.copyFailed) ? " The copy email didn’t go out." : "";
       after.innerHTML = `
         <section class="send-panel send-done" aria-live="polite">
           <div class="big" aria-hidden="true">💌</div>
-          <h2>Card sent!</h2>
-          <p class="send-sub">We ${method === "email" ? "emailed" : "texted"} ${esc(shown)} a link to open it. ${SEND_COST} GCU credits used${typeof data.paidCreditBalance === "number" ? ` · ${data.paidCreditBalance} left` : ""}.</p>
-          <p><a href="${esc(data.shareUrl)}" target="_blank" rel="noopener">${esc(data.shareUrl)}</a></p>
+          <h2>${form.timing === "later" ? "Card scheduled" : "Card sent!"}</h2>
+          <p class="send-sub">${form.timing === "later" ? `We’ll ${method === "email" ? "email" : "text"} ${esc(shown)} ${esc(when)}.` : `We ${method === "email" ? "emailed" : "texted"} ${esc(shown)} a link to open it.`} ${used} GCU credits used${typeof last?.paidCreditBalance === "number" ? ` · ${last.paidCreditBalance} left` : ""}.${esc(copyNote)}</p>
+          ${sent[0]?.shareUrl ? `<p><a href="${esc(sent[0].shareUrl)}" target="_blank" rel="noopener">${esc(sent[0].shareUrl)}</a></p>` : ""}
           <p style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:14px">
             <button class="send-secondary" type="button" data-again>Send to someone else</button>
             <button class="send-secondary" type="button" data-back-product>Back to card details</button>
@@ -2601,7 +2762,7 @@ function showSendForm() {
     } catch (err) {
       notice(err.message);
       btn.disabled = false;
-      btn.textContent = "Send card";
+      btn.textContent = form.timing === "later" ? "Schedule card" : "Send card";
     }
   };
   const previewNames = () => {
@@ -2635,21 +2796,17 @@ function showSendForm() {
   };
   let redrawTimer = 0;
   const scheduleRedraw = () => { clearTimeout(redrawTimer); redrawTimer = setTimeout(redraw, 150); };
-  const openEditor = async () => {
-    edit.open = true;
-    $("[data-edit-msg]").hidden = true;
-    $(".msg-fields").hidden = false;
-    showCardInside();
-    if (!edit.blob) msgStatus("Loading the card’s lettering…");
-    try { await getInsideStyle(productInfo); } catch {}
-    if (!edit.blob) msgStatus("");
-    $("#msgText").focus();
-  };
   $("#msgText").value = edit.message;
   $("#msgSig").value = edit.signature;
+  edit.open = true;
+  getInsideStyle(productInfo).catch(() => {});
   after.onclick = (e) => {
     const tab = e.target.closest("[data-cover-tab]");
-    if (tab) { selectCoverTab(Number(tab.dataset.coverTab)); return; }
+    if (tab) {
+      const [kind, index] = tab.dataset.coverTab.split(":");
+      selectCoverPart(kind, Number(index));
+      return;
+    }
     const pick = e.target.closest("[data-cover-pick]");
     if (pick) { e.preventDefault(); after.querySelector(`[data-cover-file="${pick.dataset.coverPick}"]`)?.click(); return; }
     const clear = e.target.closest("[data-cover-clear]");
@@ -2684,6 +2841,7 @@ function showSendForm() {
     if (reset) {
       const i = Number(reset.dataset.coverReset);
       cover.textPlace[i].text = cover.layout.texts[i].text;
+      clearWarn();
       syncCoverFields();
       paintCover();
       refreshCoverImage();
@@ -2691,10 +2849,37 @@ function showSendForm() {
     }
     const m = e.target.closest("[data-method]");
     if (m) return setMethod(m.dataset.method);
-    if (e.target.closest("[data-edit-msg]")) return openEditor();
+    const timing = e.target.closest("[data-timing]");
+    if (timing) return setTiming(timing.dataset.timing);
+    if (e.target.closest("[data-add-recipient]")) {
+      if (recipientCount() >= 6) return;
+      $("#recipientList").insertAdjacentHTML("beforeend", recipientRow());
+      syncRecipients();
+      $("#recipientList").querySelector("[data-dest]:last-of-type")?.focus();
+      return;
+    }
+    const remove = e.target.closest("[data-remove-recipient]");
+    if (remove) {
+      remove.closest("label")?.remove();
+      syncRecipients();
+      renderAccount();
+      return;
+    }
+    if (e.target.id === "defaultWarnKeep") { form.keepDefaults = true; return submit(); }
+    if (e.target.id === "defaultWarnChange") {
+      const lines = unchangedLines();
+      clearWarn();
+      const first = lines[0];
+      if (first?.kind === "cover") {
+        selectCoverPart("text", first.index || 0);
+        after.querySelector(`[data-cover-text="${first.index || 0}"]`)?.focus();
+      } else $("#msgText")?.focus();
+      return;
+    }
     if (e.target.closest("[data-reset-msg]")) {
       $("#msgText").value = edit.original;
       $("#msgSig").value = "";
+      clearWarn();
       return redraw();
     }
     if (e.target.closest("[data-code-start]")) return startCode();
@@ -2713,6 +2898,7 @@ function showSendForm() {
       cover.textPlace[i].text = e.target.value;
       const reset = after.querySelector(`[data-cover-reset="${i}"]`);
       if (reset) reset.hidden = e.target.value === cover.layout.texts[i].text;
+      clearWarn();
       paintCover();
       refreshCoverImage();
       return;
@@ -2726,8 +2912,13 @@ function showSendForm() {
       return;
     }
     if (e.target.id === "sendFrom" || e.target.id === "sendTo") previewNames();
-    if (e.target.id === "msgText" || e.target.id === "msgSig") scheduleRedraw();
+    if (e.target.id === "sendDate" || e.target.id === "sendTime") updateLaterHelp();
+    if (e.target.id === "msgText" || e.target.id === "msgSig") { clearWarn(); scheduleRedraw(); }
   };
+  after.addEventListener("change", (e) => {
+    if (e.target.id === "sendCopy") $("[data-copy-field]").hidden = !e.target.checked;
+    if (e.target.id === "sendDate" || e.target.id === "sendTime") updateLaterHelp();
+  });
   after.onchange = (e) => {
     if (e.target.classList.contains("cover-file")) return readCoverPhoto(e.target);
     if (e.target.dataset.coverFont == null) return;
@@ -2737,6 +2928,7 @@ function showSendForm() {
     document.fonts.load(face).catch(() => {}).then(() => { paintCover(); refreshCoverImage(); });
   };
   setMethod(form.method);
+  setTiming("now");
   const draft = restoreDraft();
   if (BILLING && !billingHandled) {
     billingHandled = true;

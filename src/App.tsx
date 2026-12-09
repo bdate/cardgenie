@@ -1,3 +1,4 @@
+import { DELIVERY_METHODS, SEND_PANEL_COPY } from '../shared/send-card-panel'
 import { readLandingAssignment, trackLanding } from './landingExperiment'
 import { captureTrafficAttribution, channelLabel, readTrafficAttribution } from './trafficAttribution'
 import './Welcome.css'
@@ -16442,80 +16443,56 @@ function App() {
                 <>
                 {showAnotherSend && renderAfterSendToggle()}
                 <div>
-                  <span className="delivery-kicker">{compactFirstSend ? 'Send this card' : 'Ready to send this card'}</span>
+                  <span className="delivery-kicker">{compactFirstSend ? SEND_PANEL_COPY.kicker : SEND_PANEL_COPY.readyKicker}</span>
                 </div>
                 <div className="mode-toggle delivery-methods choice-radios" role="radiogroup" aria-label="Delivery method">
-                  <button
-                    className={!holidayListOpen && printOrderStep === 'closed' && deliveryMethod === 'email' ? 'is-selected' : ''}
-                    type="button"
-                    role="radio"
-                    aria-checked={!holidayListOpen && printOrderStep === 'closed' && deliveryMethod === 'email'}
-                    onClick={() => {
-                      pendingListSendAfterAuthRef.current = false
-                      setHolidayListOpen(false)
-                      setHolidayListPreviewId('')
-                      setPrintOrderStep('closed')
-                      setDeliveryMethod('email')
-                      resetDeliveryDestinations()
-                      setShowSenderCopyField(false)
-                      setSenderCopyEmail('')
-                      setSmsConsentConfirmed(false)
-                      setDeliveryNotice('')
-                      focusFieldAfterRender('.delivery-recipient-field input')
-                    }}
-                  >
-                    Email
-                  </button>
-                  <button
-                    className={!holidayListOpen && printOrderStep === 'closed' && deliveryMethod === 'text' ? 'is-selected' : ''}
-                    type="button"
-                    role="radio"
-                    aria-checked={!holidayListOpen && printOrderStep === 'closed' && deliveryMethod === 'text'}
-                    onClick={() => {
-                      pendingListSendAfterAuthRef.current = false
-                      setHolidayListOpen(false)
-                      setHolidayListPreviewId('')
-                      setPrintOrderStep('closed')
-                      setDeliveryMethod('text')
-                      resetDeliveryDestinations()
-                      setShowSenderCopyField(false)
-                      setSenderCopyEmail('')
-                      setSmsConsentConfirmed(false)
-                      setDeliveryNotice('')
-                      focusFieldAfterRender('.delivery-recipient-field input')
-                    }}
-                  >
-                    Text
-                  </button>
-                  <button
-                    className={holidayListOpen ? 'is-selected' : ''}
-                    type="button"
-                    role="radio"
-                    aria-checked={holidayListOpen}
-                    onClick={() => {
-                      pendingSendAfterAuthRef.current = false
-                      setPrintOrderStep('closed')
-                      setDeliveryNotice('')
-                      setHolidayListNotice('')
-                      setHolidayListOpen(true)
-                    }}
-                  >
-                    List
-                  </button>
-                  <button
-                    className={!holidayListOpen && printOrderStep !== 'closed' ? 'is-selected' : ''}
-                    type="button"
-                    role="radio"
-                    aria-checked={!holidayListOpen && printOrderStep !== 'closed'}
-                    onClick={() => {
-                      pendingListSendAfterAuthRef.current = false
-                      setHolidayListOpen(false)
-                      setHolidayListPreviewId('')
-                      openPrintOrder()
-                    }}
-                  >
-                    Mail
-                  </button>
+                  {DELIVERY_METHODS.map((method) => {
+                    const selected =
+                      method.id === 'list'
+                        ? holidayListOpen
+                        : method.id === 'mail'
+                          ? !holidayListOpen && printOrderStep !== 'closed'
+                          : !holidayListOpen && printOrderStep === 'closed' && deliveryMethod === method.id
+                    return (
+                      <button
+                        key={method.id}
+                        className={selected ? 'is-selected' : ''}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          if (method.id === 'list') {
+                            pendingSendAfterAuthRef.current = false
+                            setPrintOrderStep('closed')
+                            setDeliveryNotice('')
+                            setHolidayListNotice('')
+                            setHolidayListOpen(true)
+                            return
+                          }
+                          if (method.id === 'mail') {
+                            pendingListSendAfterAuthRef.current = false
+                            setHolidayListOpen(false)
+                            setHolidayListPreviewId('')
+                            openPrintOrder()
+                            return
+                          }
+                          pendingListSendAfterAuthRef.current = false
+                          setHolidayListOpen(false)
+                          setHolidayListPreviewId('')
+                          setPrintOrderStep('closed')
+                          setDeliveryMethod(method.id === 'text' ? 'text' : 'email')
+                          resetDeliveryDestinations()
+                          setShowSenderCopyField(false)
+                          setSenderCopyEmail('')
+                          setSmsConsentConfirmed(false)
+                          setDeliveryNotice('')
+                          focusFieldAfterRender('.delivery-recipient-field input')
+                        }}
+                      >
+                        {method.label}
+                      </button>
+                    )
+                  })}
                 </div>
                 {compactFirstSend && !holidayListOpen && printOrderStep === 'closed' && (
                   <button
@@ -16752,11 +16729,11 @@ function App() {
                         <span>
                           {deliveryDestinations.length === 1
                             ? deliveryMethod === 'email'
-                              ? 'Recipient email'
-                              : 'Recipient phone number'
+                              ? SEND_PANEL_COPY.recipientEmail
+                              : SEND_PANEL_COPY.recipientPhone
                             : deliveryMethod === 'email'
-                              ? `Recipient email ${index + 1}`
-                              : `Recipient phone number ${index + 1}`}
+                              ? `${SEND_PANEL_COPY.recipientEmail} ${index + 1}`
+                              : `${SEND_PANEL_COPY.recipientPhone} ${index + 1}`}
                         </span>
                         {deliveryDestinations.length > 1 && (
                           <button
@@ -16901,7 +16878,7 @@ function App() {
                         )
                       }}
                     >
-                      Add another recipient
+                      {SEND_PANEL_COPY.addRecipient}
                     </button>
                   )}
                 </div>
@@ -16925,7 +16902,7 @@ function App() {
                       setDeliveryNotice('')
                     }}
                   />
-                  <span>Send me a copy</span>
+                  <span>{SEND_PANEL_COPY.sendCopy}</span>
                 </label>
                 {showSenderCopyField && (
                   <label>
@@ -17022,7 +16999,7 @@ function App() {
                         setDeliveryNotice('')
                       }}
                     >
-                      Send now
+                      {SEND_PANEL_COPY.sendNow}
                     </button>
                     <button
                       className={sendTiming === 'later' ? 'is-selected' : ''}
@@ -17039,7 +17016,7 @@ function App() {
                         setDeliveryNotice('')
                       }}
                     >
-                      Send later
+                      {SEND_PANEL_COPY.sendLater}
                     </button>
                   </div>
                   {sendTiming === 'later' && (

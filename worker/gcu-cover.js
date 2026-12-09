@@ -63,10 +63,18 @@ export const coverLayoutFrom = (page, payload) => {
   const edata = payload?.edata && typeof payload.edata === 'object' ? payload.edata : {}
   const byId = new Map(parseCoverTextList(payload?.html?.text_list).map((area) => [area.id, area.text]))
   const texts = []
+  const windows = []
   let photo = false
   for (const el of Object.values(edata)) {
-    if (el?.etype === 'transparency') photo = true
-    if (el?.etype !== 'text') continue
+    if (el?.etype === 'transparency') {
+      photo = true
+      const left = num(el.left)
+      const top = num(el.top)
+      const width = num(el.iwidth)
+      const height = num(el.iheight)
+      if (left != null && top != null && width && height && windows.length < 6) windows.push({ left, top, width, height })
+    }
+    if (el?.etype !== 'text' || texts.length >= 6) continue
     const id = String(el.eid || '')
     const text = byId.get(id)
     const left = num(el.left)
@@ -77,7 +85,7 @@ export const coverLayoutFrom = (page, payload) => {
     texts.push({ id, text, left, top, width, height })
   }
   if (!texts.length && !photo) return null
-  return { art: page.art, preview: page.preview, texts, photo }
+  return { art: page.art, preview: page.preview, texts, windows, photo }
 }
 
 const cookieHeader = (jar) => [...jar.entries()].map(([name, value]) => `${name}=${value}`).join('; ')

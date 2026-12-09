@@ -11,7 +11,7 @@ import { REMINDER_PLAN_CENTS, REMINDER_PLAN_CREDITS } from './reminder-dates.js'
 import OpenAI from 'openai'
 import Stripe from 'stripe'
 import { migrateAssetsToR2 } from './assets.js'
-import { currentQuarter, getArtistPayouts, handleGcuRequest, matchGcuPath } from './gcu.js'
+import { currentQuarter, deliverDueGcuSends, getArtistPayouts, handleGcuRequest, matchGcuPath } from './gcu.js'
 import { galleryDuplicateKey, selectVisibleGalleryCards } from './gallery-cards.js'
 import { addHit, checkRateLimits, cleanupRateLimits, countHit, nowSeconds, peekCount } from './rate-limits.js'
 import {
@@ -10209,6 +10209,11 @@ export default {
   async scheduled(event, env, ctx) {
     if (event?.cron === SCHEDULED_SEND_CRON) {
       ctx.waitUntil(processDueScheduledSends(env).catch((error) => console.error('scheduled sends failed', error)))
+      ctx.waitUntil(
+        deliverDueGcuSends(env, { normalizeEmailAddress, sendEmailDelivery, sendTextDelivery, escapeHtml }).catch((error) =>
+          console.error('gcu scheduled sends failed', error),
+        ),
+      )
       return
     }
     if (event?.cron === DAILY_REPORT_CRON) {
