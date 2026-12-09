@@ -8,7 +8,7 @@
 <link rel="icon" href="https://www.greetingcarduniverse.com/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Playfair+Display:wght@700;800&family=Arimo&family=Questrial&family=Poiret+One&family=Tinos&family=Courgette&family=Comic+Neue&family=Emilys+Candy&family=Pinyon+Script&family=Kalam&family=Gochi+Hand&family=Yellowtail&family=Roboto+Condensed&family=Chewy&family=Patrick+Hand&family=Tenor+Sans&family=Great+Vibes&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&family=Playfair+Display:wght@700;800&family=Anton&family=Arimo&family=Questrial&family=Poiret+One&family=Tinos&family=Courgette&family=Comic+Neue&family=Emilys+Candy&family=Pinyon+Script&family=Kalam&family=Gochi+Hand&family=Yellowtail&family=Roboto+Condensed&family=Chewy&family=Patrick+Hand&family=Tenor+Sans&family=Great+Vibes&display=swap">
 <style>
 /* Envelope/card reveal, mirrored from ~/Documents/gcu-inside/animation_template.html. */
 :root {
@@ -124,7 +124,8 @@ button { font: inherit; }
 .envelope.is-opening .envelope-back-face, .envelope.is-opening .envelope-liner { animation: envelopeLayerFade 4.6s ease forwards; }
 .envelope.is-opening .envelope-back, .envelope.is-opening .envelope-back-face,
 .envelope.is-opening .envelope-liner, .envelope.is-opening .envelope-body { backface-visibility: hidden; transform: none; }
-.card-cover-frame img, .open-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.card-cover-frame img, .open-card img, .card-cover-frame canvas.cover-canvas { display: block; width: 100%; height: 100%; object-fit: cover; }
+.card-cover-frame canvas.cover-canvas { touch-action: none; }
 
 .card-reveal { gap: 0; color: var(--gcu-dark-grey); font-weight: 900; }
 .front-reveal, .card-open-scene.is-static-inside { min-height: auto; padding: 24px 16px; place-items: center; align-content: center; }
@@ -652,6 +653,30 @@ body.product-mode .gcu-send-link button {
 }
 body.product-mode .gcu-m .gcu-send-link { flex: 0 0 100%; margin: 8px 0 0; }
 body.product-mode .gcu-share a + a { margin-left: 20px; }
+.cover-editor .cover-item { margin-top: 16px; }
+.cover-editor .cover-label { display: block; margin-bottom: 6px; font-weight: 800; }
+.cover-editor button.cover-add {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; min-height: 48px; padding: 8px 12px; cursor: pointer;
+  border: 1.5px dashed rgba(63, 155, 145, 0.55); border-radius: 14px; background: #fff;
+  color: var(--gcu-dark-teal); font-weight: 800;
+}
+.cover-editor .cover-thumb { width: 36px; height: 36px; object-fit: cover; border-radius: 8px; }
+.cover-editor .cover-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin-top: 8px; }
+.cover-editor .cover-size { display: inline-flex; flex: none; gap: 8px; align-items: center; }
+.cover-editor .cover-tools label { display: grid; gap: 4px; flex: 1 1 160px; margin: 0; font-size: 0.8rem; }
+.cover-editor .cover-color { flex: 0 0 auto; }
+.cover-editor .cover-color input[type="color"] {
+  width: 44px; height: 36px; padding: 2px; border-radius: 10px; cursor: pointer;
+  border: 1px solid rgba(63, 155, 145, 0.35); background: #fff;
+}
+.cover-editor select, .cover-editor textarea {
+  width: 100%; border: 1px solid rgba(63, 155, 145, 0.35); border-radius: 12px; padding: 8px 10px;
+  font: inherit; color: var(--gcu-ink); background: #fff;
+}
+.cover-editor textarea { min-height: 52px; text-align: center; font-weight: 700; resize: vertical; }
+.cover-editor .cover-note { margin: 6px 0 0; color: var(--gcu-grey); font-size: 0.82rem; font-weight: 600; }
+.cover-editor .cover-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
 
 /* ---------- Send form (after the envelope plays) ---------- */
 #after { width: min(680px, 100%); }
@@ -672,6 +697,7 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
   background: #fff; color: #222; font: inherit; font-size: 16px; font-weight: 400;
 }
 .send-panel textarea { resize: vertical; min-height: 64px; }
+.cover-editor textarea { min-height: 52px; text-align: center; font-weight: 700; }
 .send-panel input:focus, .send-panel textarea:focus { outline: 2px solid rgba(245, 158, 51, 0.6); outline-offset: 1px; }
 .send-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .send-panel label.sms-consent { display: flex; align-items: flex-start; gap: 8px; color: var(--gcu-dark-grey); font-size: 0.8rem; font-weight: 500; line-height: 1.4; }
@@ -1341,7 +1367,10 @@ function startAnimation(CARD, { autoPlay = false, onSettled = null, onStep = nul
         </div>${placeholder}
       </div>`,
     opening: () => views.envelopeBack(true),
-    front: (fromEnvelope) => `
+    front: (fromEnvelope) => cover.ready ? `
+      <div class="proof-stage card-reveal front-reveal">
+        <div class="card-cover-frame${fromEnvelope ? "" : " is-return"}"><canvas class="cover-canvas" aria-label="Card front"></canvas></div>
+      </div>${toggle("front")}` : `
       <button class="proof-stage card-reveal front-reveal" type="button" data-go="inside">
         <div class="card-cover-frame${fromEnvelope ? "" : " is-return"}"><img src="${CARD.front}" alt="Card front"></div>
       </button>${toggle("front")}`,
@@ -1409,6 +1438,7 @@ function startAnimation(CARD, { autoPlay = false, onSettled = null, onStep = nul
     if (step === "envelopeFlip") timers.push(setTimeout(() => go("envelopeBack"), 1200));
     if (step === "envelopeBack") timers.push(setTimeout(() => go("opening"), 350));
     if (step === "opening") timers.push(setTimeout(() => go("front", true), 4100));
+    if (step === "front" && cover.ready) showLiveCover();
     onStep?.(step);
   }
   stage.onclick = (e) => {
@@ -1439,6 +1469,16 @@ const isLandscape = (info) => {
 };
 const addToCartUrl = (pid) => `${G}/shopping/add_item.asp?pid=${encodeURIComponent(pid)}&ref=details_add_to-cart`;
 const personalizeUrl = (pid, src = "cd") => `${G}/shopping/message.asp?do_add=1&pid=${encodeURIComponent(pid)}&src=${src}`;
+const coverPersonalizeUrl = (pid, src = "cd") => `${G}/shopping/card/edit_cover.asp?do_add=1&pid=${encodeURIComponent(pid)}&src=${src}`;
+function buyButtons(info, src = "cd") {
+  if (customCover(info)) {
+    const size = src === "cd" ? ' width="210" height="42"' : "";
+    return `<a href="${coverPersonalizeUrl(PID, src)}"><img src="${gimg("/images/gcu/personalize_cover.gif")}"${size} border="0" alt="Personalize Cover &amp; Inside"></a>`;
+  }
+  const gap = src === "cd" ? "\n        &nbsp;\n        " : "\n    ";
+  const addClass = src === "cd" ? "" : ' class="cd_add_img"';
+  return `<a href="${addToCartUrl(PID)}" rel="nofollow"><img src="${gimg("/images/gcu/add_to_cart_dec_2010.gif")}"${addClass} alt="Add to Cart" width="168" height="39" border="0"></a>${gap}<a href="${personalizeUrl(PID, src)}"><img src="${gimg("/images/gcu/personalize_card_dec_2010.gif")}" alt="Personalize Inside" width="168" height="39" border="0"></a>`;
+}
 const helpUrl = (anchor = "") => `${G}/help/card_shopper_help.asp${anchor}`;
 const sendLink = () => `<p class="gcu-send-link">or <button type="button" data-send>Send Card Digitally Now</button></p>`;
 
@@ -1593,9 +1633,7 @@ function desktopView(info, prev) {
         <div id="card_title">${title}</div>
        </div>
        <div id="add_to_cart_buttons" align="center">
-        <a href="${addToCartUrl(PID)}" rel="nofollow"><img src="${gimg("/images/gcu/add_to_cart_dec_2010.gif")}" alt="Add to Cart" width="168" height="39" border="0"></a>
-        &nbsp;
-        <a href="${personalizeUrl(PID)}"><img src="${gimg("/images/gcu/personalize_card_dec_2010.gif")}" alt="Personalize Inside" width="168" height="39" border="0"></a>
+        ${buyButtons(info)}
         ${sendLink()}
        </div>
        <div>
@@ -1736,8 +1774,7 @@ function mobileView(info) {
    ${views.inside ? `<div id="card_inside_img" data-mpane="inside" style="display:none;"><img src="${esc(views.inside)}" class="inside_img_right" style="border:1px solid #CCCCCC;" width="${isLandscape(info) ? 277 : 195}" height="${isLandscape(info) ? 195 : 277}" alt="Inside"></div>` : ""}
    ${views.back ? `<div id="card_back_img" data-mpane="back" style="display:none;"><img src="${esc(views.back)}" style="border:1px solid #CCCCCC;" width="${isLandscape(info) ? 277 : 195}" height="${isLandscape(info) ? 195 : 277}" alt="Back"></div>` : ""}
    <div class="cd_buttons_div">
-    <a href="${addToCartUrl(PID)}" rel="nofollow"><img src="${gimg("/images/gcu/add_to_cart_dec_2010.gif")}" class="cd_add_img" border="0" alt="Add to Cart"></a>
-    <a href="${personalizeUrl(PID, "cdm")}"><img src="${gimg("/images/gcu/personalize_card_dec_2010.gif")}" border="0" alt="Personalize Inside"></a>
+    ${buyButtons(info, "cdm")}
     ${sendLink()}
    </div>
   </div>
@@ -1778,6 +1815,336 @@ function mobileView(info) {
 </center>`;
 }
 
+const customCover = (info) => /cover photo|cover text/i.test(info?.customize || "");
+// Custom-front cards only. The photo and message tools appear after the card is revealed.
+const cover = {
+  layout: null, art: null, holes: [], photos: [], photoPlace: [], textPlace: null, textBounds: [],
+  ready: false, pending: null, url: "", blob: null, refreshTimer: 0,
+};
+function findHoles(img) {
+  const w = img.naturalWidth, h = img.naturalHeight;
+  const canvas = document.createElement("canvas");
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(0, 0, w, h).data;
+  const seen = new Uint8Array(w * h);
+  const holes = [];
+  const minCount = w * h * 0.008;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const start = y * w + x;
+      if (seen[start] || data[start * 4 + 3] >= 16) continue;
+      let minX = x, maxX = x, minY = y, maxY = y, count = 0, edge = false;
+      const stack = [start];
+      seen[start] = 1;
+      while (stack.length) {
+        const p = stack.pop();
+        const px = p % w, py = (p / w) | 0;
+        if (px < 2 || py < 2 || px > w - 3 || py > h - 3) edge = true;
+        if (px < minX) minX = px;
+        if (px > maxX) maxX = px;
+        if (py < minY) minY = py;
+        if (py > maxY) maxY = py;
+        count++;
+        const near = [p - 1, p + 1, p - w, p + w];
+        for (const n of near) {
+          if (n < 0 || n >= w * h || seen[n] || data[n * 4 + 3] >= 16) continue;
+          seen[n] = 1;
+          stack.push(n);
+        }
+      }
+      if (!edge && count >= minCount) holes.push({ x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 });
+    }
+  }
+  holes.sort((a, b) => a.y - b.y || a.x - b.x);
+  return holes.slice(0, 4);
+}
+const coverFontCss = (name, px) => name === "Poster" || !FONTS[name]
+  ? `${px}px Anton, Impact, "Arial Narrow", sans-serif`
+  : fontCss(name, px);
+function textDefaults(i) {
+  const box = cover.layout.texts[i];
+  const sx = cover.art.naturalWidth / cover.layout.preview.w;
+  const sy = cover.art.naturalHeight / cover.layout.preview.h;
+  const w = box.width * sx;
+  const h = box.height * sy;
+  return { text: box.text, font: "Poster", color: "#1a120c", size: Math.max(16, Math.floor(h * 0.1)), cx: box.left * sx + w / 2, y: box.top * sy + h * 0.015 };
+}
+function drawCoverText(ctx, place) {
+  const lines = String(place.text || "").split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length) return null;
+  ctx.font = coverFontCss(place.font, place.size);
+  ctx.fillStyle = /^#[0-9a-f]{6}$/i.test(place.color || "") ? place.color : "#1a120c";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  if ("letterSpacing" in ctx) ctx.letterSpacing = `${Math.max(0, Math.round(place.size * 0.02))}px`;
+  const width = Math.max(...lines.map((line) => ctx.measureText(line).width));
+  let y = place.y;
+  for (const line of lines) { ctx.fillText(line, place.cx, y); y += place.size * 1.15; }
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+  const pad = 10;
+  return { x: place.cx - width / 2 - pad, y: place.y - pad, w: width + pad * 2, h: lines.length * place.size * 1.15 + pad };
+}
+function photoRect(img, hole, place) {
+  const scale = Math.min(3.2, Math.max(0.35, place?.scale || 1));
+  const ir = img.naturalWidth / img.naturalHeight;
+  const rr = hole.w / hole.h;
+  let dw, dh;
+  if (ir > rr) { dh = hole.h * scale; dw = dh * ir; }
+  else { dw = hole.w * scale; dh = dw / ir; }
+  let dx = hole.x + (hole.w - dw) / 2 + (place?.x || 0);
+  let dy = hole.y + (hole.h - dh) / 2 + (place?.y || 0);
+  dx = Math.min(hole.x + hole.w - 36, Math.max(hole.x - dw + 36, dx));
+  dy = Math.min(hole.y + hole.h - 36, Math.max(hole.y - dh + 36, dy));
+  return { dx, dy, dw, dh, scale };
+}
+function drawChecker(ctx, rect) {
+  const s = Math.max(10, Math.round(Math.min(rect.w, rect.h) / 16));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(rect.x, rect.y, rect.w, rect.h);
+  ctx.clip();
+  for (let y = 0; y < rect.h; y += s) {
+    for (let x = 0; x < rect.w; x += s) {
+      ctx.fillStyle = ((x / s + y / s) & 1) ? "#e7d7c0" : "#f6efe4";
+      ctx.fillRect(rect.x + x, rect.y + y, s, s);
+    }
+  }
+  ctx.restore();
+}
+function paintCover(target) {
+  if (!cover.art) return;
+  const list = target ? [target] : [...document.querySelectorAll(".cover-canvas")];
+  cover.textBounds = [];
+  for (const canvas of list) {
+    canvas.width = cover.art.naturalWidth;
+    canvas.height = cover.art.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#f3e6d0";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    cover.holes.forEach((hole, i) => {
+      drawChecker(ctx, hole);
+      if (!cover.photos[i]) return;
+      const rect = photoRect(cover.photos[i], hole, cover.photoPlace[i]);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(hole.x, hole.y, hole.w, hole.h);
+      ctx.clip();
+      ctx.drawImage(cover.photos[i], rect.dx, rect.dy, rect.dw, rect.dh);
+      ctx.restore();
+    });
+    ctx.drawImage(cover.art, 0, 0);
+    (cover.textPlace || []).forEach((place) => cover.textBounds.push(drawCoverText(ctx, place)));
+  }
+}
+function showLiveCover() {
+  paintCover();
+  const canvas = stage.querySelector(".cover-canvas");
+  if (!canvas || canvas.dataset.bound) return;
+  canvas.dataset.bound = "1";
+  bindCoverDrag(canvas);
+}
+const coverFontNames = () => ["Poster", ...Object.keys(FONTS)];
+function coverEditorHtml() {
+  const manyPhotos = cover.holes.length > 1;
+  const manyTexts = (cover.textPlace || []).length > 1;
+  const photos = cover.holes.map((_, i) => `<div class="cover-item">
+      <span class="cover-label">${manyPhotos ? `Photo ${i + 1}` : "Your photo"}</span>
+      <button type="button" class="cover-add" data-cover-pick="${i}"><img class="cover-thumb" alt="" hidden><span class="cover-add-label">Add a photo</span></button>
+      <input class="cover-file" data-cover-file="${i}" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+      <div class="cover-tools" data-cover-photo-tools="${i}" hidden>
+        <span class="cover-size">
+          <button type="button" class="send-secondary" data-cover-scale="${i}" data-dir="-1">Smaller</button>
+          <button type="button" class="send-secondary" data-cover-scale="${i}" data-dir="1">Larger</button>
+        </span>
+      </div>
+      <div class="cover-links"><button type="button" class="link-btn" data-cover-clear="${i}" hidden>Remove photo</button></div>
+    </div>`).join("");
+  const texts = (cover.textPlace || []).map((place, i) => `<div class="cover-item">
+      <label><span class="cover-label">${manyTexts ? `Cover message ${i + 1}` : "Cover message"}</span>
+        <textarea class="cover-text" data-cover-text="${i}" rows="2" maxlength="120"></textarea>
+      </label>
+      <div class="cover-tools">
+        <label>Font
+          <select data-cover-font="${i}">${coverFontNames().map((name) => `<option value="${esc(name)}"${name === place.font ? " selected" : ""}>${esc(name)}</option>`).join("")}</select>
+        </label>
+        <label class="cover-color">Color
+          <input type="color" data-cover-color="${i}" value="${esc(place.color || "#1a120c")}" aria-label="Font color">
+        </label>
+        <span class="cover-size">
+          <button type="button" class="send-secondary" data-cover-size="${i}" data-dir="-1">Smaller</button>
+          <button type="button" class="send-secondary" data-cover-size="${i}" data-dir="1">Larger</button>
+        </span>
+      </div>
+      <div class="cover-links"><button type="button" class="link-btn" data-cover-reset="${i}" hidden>Use the original wording</button></div>
+    </div>`).join("");
+  if (!photos && !texts) return "";
+  return `<section class="send-panel cover-editor" aria-labelledby="coverEditTitle">
+      <h2 id="coverEditTitle">Personalize the cover</h2>
+      <p class="send-sub">Drag a photo or the words on the cover above.</p>
+      ${photos}${texts}
+    </section>`;
+}
+function syncCoverFields() {
+  const root = after.querySelector(".cover-editor");
+  if (!root) return;
+  root.querySelectorAll(".cover-text").forEach((el) => {
+    const i = Number(el.dataset.coverText);
+    if (document.activeElement !== el) el.value = cover.textPlace[i]?.text || "";
+    const reset = root.querySelector(`[data-cover-reset="${i}"]`);
+    if (reset) reset.hidden = (cover.textPlace[i]?.text || "") === cover.layout.texts[i].text;
+  });
+  root.querySelectorAll("[data-cover-font]").forEach((el) => {
+    const place = cover.textPlace[Number(el.dataset.coverFont)];
+    if (place && el.value !== place.font) el.value = place.font;
+  });
+  cover.photos.forEach((photo, i) => {
+    const btn = root.querySelector(`[data-cover-pick="${i}"]`);
+    if (!btn) return;
+    const thumb = btn.querySelector(".cover-thumb");
+    const label = btn.querySelector(".cover-add-label");
+    if (photo) { thumb.src = photo.src; thumb.hidden = false; label.textContent = "Change photo"; }
+    else { thumb.hidden = true; thumb.removeAttribute("src"); label.textContent = "Add a photo"; }
+    const tools = root.querySelector(`[data-cover-photo-tools="${i}"]`);
+    if (tools) tools.hidden = !photo;
+    const clear = root.querySelector(`[data-cover-clear="${i}"]`);
+    if (clear) clear.hidden = !photo;
+  });
+}
+async function ensureCover() {
+  if (!customCover(productInfo) || cover.ready) return;
+  if (!cover.pending) {
+    cover.pending = (async () => {
+      const res = await fetch(`${API}/cover`);
+      if (!res.ok) return;
+      const layout = await res.json();
+      const art = await loadImage(`${API_ORIGIN}${layout.art}`, true);
+      const holes = layout.photo ? findHoles(art) : [];
+      const texts = Array.isArray(layout.texts) ? layout.texts : [];
+      if (!holes.length && !texts.length) return;
+      cover.layout = { ...layout, texts };
+      cover.art = art;
+      cover.holes = holes;
+      cover.photos = holes.map(() => null);
+      cover.photoPlace = holes.map(() => ({ scale: 1, x: 0, y: 0 }));
+      cover.textPlace = texts.map((_, i) => textDefaults(i));
+      await document.fonts.load("400 80px Anton").catch(() => {});
+      cover.ready = true;
+    })().catch(() => { cover.ready = false; });
+  }
+  await cover.pending;
+}
+function hitText(p) {
+  for (let i = cover.textBounds.length - 1; i >= 0; i--) {
+    const b = cover.textBounds[i];
+    if (b && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h) return i;
+  }
+  return null;
+}
+function hitPhoto(p) {
+  for (let i = cover.holes.length - 1; i >= 0; i--) {
+    if (!cover.photos[i]) continue;
+    const hole = cover.holes[i];
+    if (p.x >= hole.x && p.x <= hole.x + hole.w && p.y >= hole.y && p.y <= hole.y + hole.h) return i;
+  }
+  return null;
+}
+function bindCoverDrag(canvas) {
+  let drag = null;
+  const point = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * canvas.width / r.width, y: (e.clientY - r.top) * canvas.height / r.height };
+  };
+  canvas.addEventListener("pointerdown", (e) => {
+    const p = point(e);
+    const ti = hitText(p);
+    if (ti != null) {
+      const place = cover.textPlace[ti];
+      drag = { kind: "text", i: ti, dx: p.x - place.cx, dy: p.y - place.y };
+    } else {
+      const pi = hitPhoto(p);
+      if (pi == null) return;
+      drag = { kind: "photo", i: pi, x: p.x, y: p.y, ox: cover.photoPlace[pi].x, oy: cover.photoPlace[pi].y };
+    }
+    canvas.setPointerCapture(e.pointerId);
+    canvas.style.cursor = "grabbing";
+    e.preventDefault();
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const p = point(e);
+    if (!drag) {
+      canvas.style.cursor = hitText(p) != null || hitPhoto(p) != null ? "grab" : "default";
+      return;
+    }
+    if (drag.kind === "text") {
+      const place = cover.textPlace[drag.i];
+      place.cx = Math.max(24, Math.min(cover.art.naturalWidth - 24, p.x - drag.dx));
+      place.y = Math.max(0, Math.min(cover.art.naturalHeight - 24, p.y - drag.dy));
+    } else {
+      const place = cover.photoPlace[drag.i];
+      place.x = drag.ox + (p.x - drag.x);
+      place.y = drag.oy + (p.y - drag.y);
+      const rect = photoRect(cover.photos[drag.i], cover.holes[drag.i], place);
+      const hole = cover.holes[drag.i];
+      place.x = rect.dx - (hole.x + (hole.w - rect.dw) / 2);
+      place.y = rect.dy - (hole.y + (hole.h - rect.dh) / 2);
+      drag.ox = place.x;
+      drag.oy = place.y;
+      drag.x = p.x;
+      drag.y = p.y;
+    }
+    paintCover();
+  });
+  const end = () => { if (!drag) return; drag = null; canvas.style.cursor = "grab"; refreshCoverImage(); };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+}
+function refreshCoverImage() {
+  clearTimeout(cover.refreshTimer);
+  cover.refreshTimer = setTimeout(() => {
+    composedFront().then((made) => { if (made && sendCard) sendCard.front = made.url; }).catch(() => {});
+  }, 180);
+}
+function readCoverPhoto(input) {
+  const file = input.files && input.files[0];
+  input.value = "";
+  const i = Number(input.dataset.coverFile);
+  if (!file) return;
+  if (!file.type.startsWith("image/") || file.size > 12 * 1024 * 1024) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const prev = cover.photos[i];
+    if (prev && prev.src.startsWith("blob:")) URL.revokeObjectURL(prev.src);
+    cover.photos[i] = img;
+    cover.photoPlace[i] = { scale: 1, x: 0, y: 0 };
+    syncCoverFields();
+    paintCover();
+    refreshCoverImage();
+  };
+  img.onerror = () => URL.revokeObjectURL(url);
+  img.src = url;
+}
+async function composedFront() {
+  if (cover.pending) await cover.pending.catch(() => {});
+  if (!cover.ready || !cover.art) return null;
+  const canvas = document.createElement("canvas");
+  paintCover(canvas);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+  if (!blob) return null;
+  if (cover.url) URL.revokeObjectURL(cover.url);
+  cover.url = URL.createObjectURL(blob);
+  cover.blob = blob;
+  return { url: cover.url, w: canvas.width, h: canvas.height, blob };
+}
+const blobToData = (blob) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(new Error("Couldn’t prepare the cover. Please try again."));
+  reader.readAsDataURL(blob);
+});
+
 let productInfo = null;
 const tabCache = {};
 function renderProduct() {
@@ -1798,9 +2165,10 @@ function renderProduct() {
     const view = e.target.closest("[data-view]");
     if (view) {
       e.preventDefault();
+      const which = view.dataset.view;
       const img = stage.querySelector("#image1");
-      img.src = views[view.dataset.view];
-      img.classList.toggle("gcu-flat", view.dataset.view !== "front" || !info.image3d);
+      img.src = views[which];
+      img.classList.toggle("gcu-flat", which !== "front" || !info.image3d);
       return;
     }
     const mview = e.target.closest("[data-mview]");
@@ -1879,7 +2247,11 @@ async function startSendFlow() {
   window.scrollTo(0, 0);
   showLoader(`Creating animation for GCU Card# ${PID}`, productInfo.title);
   try {
+    const coverReady = customCover(productInfo) ? ensureCover() : null;
     const card = await prepare(productInfo);
+    if (coverReady) await coverReady;
+    const composed = await composedFront();
+    if (composed) { card.front = composed.url; card.w = composed.w; card.h = composed.h; }
     if (!edit.original && !edit.blob) {
       edit.original = normalizeMessage((productInfo.lines || []).join("\n"));
       edit.message = edit.original;
@@ -1948,8 +2320,8 @@ const normalizeMessage = (s) => s.replace(/\r/g, "").split("\n").map((l) => l.re
 const edit = { original: "", message: "", signature: "", open: false, blob: null, url: "", pending: null, seq: 0 };
 
 function showSendForm() {
-  if (after.querySelector(".send-panel")) return;
-  after.innerHTML = `
+  if (after.querySelector("#sendTitle")) return;
+  after.innerHTML = `${cover.ready ? coverEditorHtml() : ""}
     <section class="send-panel" aria-labelledby="sendTitle">
       <h2 id="sendTitle">Send this card</h2>
       <p class="send-sub one-line">They’ll get a link to open this card.</p>
@@ -1980,6 +2352,7 @@ function showSendForm() {
       <button class="send-submit" type="button" id="sendSubmit">Send card</button>
       <p class="send-cost">${SEND_COST} GCU Credits to Send</p>
     </section>`;
+  if (cover.ready) syncCoverFields();
   const $ = (s) => after.querySelector(s);
   const notice = (t, ok = false) => { const n = $("#sendNotice"); n.textContent = t; n.classList.toggle("is-ok", ok); };
   const setMethod = (m) => {
@@ -2149,9 +2522,12 @@ function showSendForm() {
         r.onerror = () => reject(new Error("Couldn’t prepare your message. Please try again."));
         r.readAsDataURL(edit.blob);
       }) : undefined;
+      const composed = await composedFront();
+      const coverData = composed?.blob ? await blobToData(composed.blob) : "";
       const { res, data } = await postJson(`/gcu/${PID}/send`, {
         method, destination: destRaw, fromName, toName, recipientConsentConfirmed: method === "text" ? true : undefined,
         ...(inside ? { inside, message: edit.message, signature: edit.signature } : {}),
+        ...(coverData ? { cover: coverData } : {}),
       }, form.session.token);
       applyCredits(data);
       if (res.status === 401) { localStorage.removeItem(SESSION_KEY); form.session = null; renderAccount(); }
@@ -2219,6 +2595,45 @@ function showSendForm() {
   $("#msgText").value = edit.message;
   $("#msgSig").value = edit.signature;
   after.onclick = (e) => {
+    const pick = e.target.closest("[data-cover-pick]");
+    if (pick) { e.preventDefault(); after.querySelector(`[data-cover-file="${pick.dataset.coverPick}"]`)?.click(); return; }
+    const clear = e.target.closest("[data-cover-clear]");
+    if (clear) {
+      const i = Number(clear.dataset.coverClear);
+      const prev = cover.photos[i];
+      if (prev && String(prev.src).startsWith("blob:")) URL.revokeObjectURL(prev.src);
+      cover.photos[i] = null;
+      cover.photoPlace[i] = { scale: 1, x: 0, y: 0 };
+      syncCoverFields();
+      paintCover();
+      refreshCoverImage();
+      return;
+    }
+    const scale = e.target.closest("[data-cover-scale]");
+    if (scale) {
+      const place = cover.photoPlace[Number(scale.dataset.coverScale)];
+      place.scale = Math.min(3.2, Math.max(0.35, Math.round((place.scale + Number(scale.dataset.dir) * 0.15) * 100) / 100));
+      paintCover();
+      refreshCoverImage();
+      return;
+    }
+    const size = e.target.closest("[data-cover-size]");
+    if (size) {
+      const place = cover.textPlace[Number(size.dataset.coverSize)];
+      place.size = Math.min(280, Math.max(14, place.size + Number(size.dataset.dir) * 8));
+      paintCover();
+      refreshCoverImage();
+      return;
+    }
+    const reset = e.target.closest("[data-cover-reset]");
+    if (reset) {
+      const i = Number(reset.dataset.coverReset);
+      cover.textPlace[i].text = cover.layout.texts[i].text;
+      syncCoverFields();
+      paintCover();
+      refreshCoverImage();
+      return;
+    }
     const m = e.target.closest("[data-method]");
     if (m) return setMethod(m.dataset.method);
     if (e.target.closest("[data-edit-msg]")) return openEditor();
@@ -2238,8 +2653,33 @@ function showSendForm() {
     if (e.target.closest("[data-back-product]")) return backToProduct();
   };
   after.oninput = (e) => {
+    if (e.target.classList.contains("cover-text")) {
+      const i = Number(e.target.dataset.coverText);
+      cover.textPlace[i].text = e.target.value;
+      const reset = after.querySelector(`[data-cover-reset="${i}"]`);
+      if (reset) reset.hidden = e.target.value === cover.layout.texts[i].text;
+      paintCover();
+      refreshCoverImage();
+      return;
+    }
+    if (e.target.dataset.coverColor != null) {
+      const place = cover.textPlace[Number(e.target.dataset.coverColor)];
+      const color = String(e.target.value || "");
+      if (/^#[0-9a-f]{6}$/i.test(color)) place.color = color;
+      paintCover();
+      refreshCoverImage();
+      return;
+    }
     if (e.target.id === "sendFrom" || e.target.id === "sendTo") previewNames();
     if (e.target.id === "msgText" || e.target.id === "msgSig") scheduleRedraw();
+  };
+  after.onchange = (e) => {
+    if (e.target.classList.contains("cover-file")) return readCoverPhoto(e.target);
+    if (e.target.dataset.coverFont == null) return;
+    const place = cover.textPlace[Number(e.target.dataset.coverFont)];
+    place.font = e.target.value;
+    const face = place.font === "Poster" ? "400 64px Anton" : fontCss(place.font, 64);
+    document.fonts.load(face).catch(() => {}).then(() => { paintCover(); refreshCoverImage(); });
   };
   setMethod(form.method);
   const draft = restoreDraft();
@@ -2266,6 +2706,11 @@ async function openGift() {
     if (gift.inside) {
       card.inside = API_ORIGIN + gift.inside;
       await loadImage(card.inside).catch(() => {});
+    }
+    if (gift.cover) {
+      card.front = API_ORIGIN + gift.cover;
+      const front = await loadImage(card.front).catch(() => null);
+      if (front) { card.w = front.naturalWidth; card.h = front.naturalHeight; }
     }
     const productUrl = info.productUrl || `${G}/${PID}`;
     const footer = `<p class="gcu-footer">Sent with <a href="${G}/" target="_blank" rel="noopener">Greeting Card Universe</a> · GCU Card# ${esc(PID)}</p>`;

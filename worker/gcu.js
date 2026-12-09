@@ -7,6 +7,7 @@
 // inside message at print size (it needs canvas + web fonts) and uploads it to KV for next time.
 import { TEST_LOGIN_PHONE, ensureAccountUser, getAccountForSession } from './account-db.js'
 import { getAsset, putAsset } from './assets.js'
+import { fetchCoverLayout } from './gcu-cover.js'
 import pageHtml from './gcu-page.html'
 
 const SITE = 'https://www.greetingcarduniverse.com'
@@ -23,16 +24,20 @@ const ARTIST_PAYOUT_CENTS = 20
 const SENDS_PER_HOUR = 10
 const MAX_MESSAGE_CHARS = 400
 const sendInsideAsset = (id) => ({ r2Key: `gcu/sends/${id}.jpg`, kvKey: `gcu:send-inside:${id}` })
+const sendCoverAsset = (id) => ({ r2Key: `gcu/sends/${id}-cover.jpg`, kvKey: `gcu:send-cover:${id}` })
+const COVER_TTL = 7 * 86400
 
 export const matchGcuPath = (pathname) => {
   const tab = pathname.match(/^\/gcu\/0*(\d{1,10})\/tab\/([234])\/?$/i)
   if (tab) return { pid: tab[1], action: 'tab', id: tab[2] }
   const giftInside = pathname.match(/^\/gcu\/0*(\d{1,10})\/gift\/([A-Za-z0-9]{6,24})\/inside\.jpg$/i)
   if (giftInside) return { pid: giftInside[1], action: 'gift-inside', id: giftInside[2] }
+  const giftCover = pathname.match(/^\/gcu\/0*(\d{1,10})\/gift\/([A-Za-z0-9]{6,24})\/cover\.jpg$/i)
+  if (giftCover) return { pid: giftCover[1], action: 'gift-cover', id: giftCover[2] }
   // Same card page as /gcu/<pid>. The browser starts the animation because the address ends in /go.
   const go = pathname.match(/^\/gcu\/0*(\d{1,10})\/go\/?$/i)
   if (go) return { pid: go[1], action: 'page', id: null }
-  const m = pathname.match(/^\/gcu\/0*(\d{1,10})(?:\/(info|preview|inside|inside\.jpg|send|gift)(?:\/([A-Za-z0-9]{6,24}))?)?\/?$/i)
+  const m = pathname.match(/^\/gcu\/0*(\d{1,10})(?:\/(info|preview|inside|inside\.jpg|cover\.png|cover|send|gift)(?:\/([A-Za-z0-9]{6,24}))?)?\/?$/i)
   return m ? { pid: m[1], action: (m[2] || 'page').toLowerCase(), id: m[3] || null } : null
 }
 
@@ -56,6 +61,7 @@ const SEND_COLUMNS = {
   custom_message: 'TEXT',
   signature: 'TEXT',
   custom_inside: 'INTEGER NOT NULL DEFAULT 0',
+  custom_cover: 'INTEGER NOT NULL DEFAULT 0',
   // The card's artist when it was sent, and what we owe them for it (paid out quarterly).
   artist: 'TEXT',
   artist_url: 'TEXT',
@@ -464,6 +470,61 @@ const handleInfo = async (env, pid) => {
   return json(rowInfo(row))
 }
 
+const readJpeg = (value) => {
+  const b64 = String(value || '').match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/)?.[1]
+  if (!b64) return null
+  let bytes
+  try {
+    bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+  } catch {
+    return null
+  }
+  if (bytes.length < 1000 || bytes.length > MAX_INSIDE_BYTES || bytes[0] !== 0xff || bytes[1] !== 0xd8) return null
+  return bytes
+}
+
+const loadCover = async (env, pid) => {
+  const key = `gcu-cover:${pid}`
+  try {
+    const cached = env.CARD_STORE ? await env.CARD_STORE.get(key, 'json') : null
+    if (cached?.art && cached.preview) return cached
+  } catch (error) {
+    console.error('gcu cover cache', pid, error)
+  }
+  const headers = gcuFetchKey ? { 'X-CardGenie-Key': gcuFetchKey } : {}
+  const layout = await fetchCoverLayout(pid, fetch, headers).catch((error) => {
+    console.error('gcu cover', pid, error)
+    return null
+  })
+  if (!layout) return null
+  if (env.CARD_STORE) await env.CARD_STORE.put(key, JSON.stringify(layout), { expirationTtl: COVER_TTL }).catch(() => {})
+  return layout
+}
+
+const handleCover = async (env, pid) => {
+  const layout = await loadCover(env, pid)
+  if (!layout) return json({ error: 'This card has no custom cover.' }, 404)
+  return json({
+    art: `/gcu/${pid}/cover.png`,
+    preview: layout.preview,
+    texts: layout.texts,
+    photo: layout.photo,
+  })
+}
+
+const handleCoverArt = async (env, pid) => {
+  const layout = await loadCover(env, pid)
+  if (!layout?.art) return json({ error: 'This card has no custom cover.' }, 404)
+  const res = await fetchGcu(layout.art)
+  if (!res.ok) return json({ error: `Cover art fetch failed (${res.status}).` }, 502)
+  return new Response(res.body, {
+    headers: {
+      'content-type': res.headers.get('content-type') || 'image/png',
+      'cache-control': 'public, max-age=86400',
+    },
+  })
+}
+
 const handlePreview = async (env, pid) => {
   const row = await getRow(env.ACCOUNT_DB, pid)
   if (!row?.inside_preview_url) return json({ error: 'No inside preview.' }, 404)
@@ -581,7 +642,7 @@ const giftCopy = ({ fromName, toName, shareUrl, imageUrl, title, escapeHtml }) =
 
 // Same rules as the main app's /api/deliver-card (confirmed-phone session, SMS consent), but the
 // credits are checked and taken here on the server, and each request is one recipient.
-const handleSend = async (request, env, pid, deps) => {
+const handleSend = async (request, env, pid, deps, url) => {
   const db = env.ACCOUNT_DB
   const session = await deps.getSession(request)
   if (!session) return json({ error: 'Confirm your mobile number before sending. We’ll text you a one-time code.', needSignIn: true }, 401)
@@ -604,11 +665,13 @@ const handleSend = async (request, env, pid, deps) => {
   const signature = String(body.signature || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60)
   let insideBytes = null
   if (body.inside) {
-    const b64 = String(body.inside).match(/^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/)?.[1]
-    if (b64) insideBytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
-    if (!insideBytes || insideBytes.length < 1000 || insideBytes.length > MAX_INSIDE_BYTES || insideBytes[0] !== 0xff || insideBytes[1] !== 0xd8) {
-      return json({ error: 'Couldn’t read your edited message. Tap Reset to original, then try again.' }, 400)
-    }
+    insideBytes = readJpeg(body.inside)
+    if (!insideBytes) return json({ error: 'Couldn’t read your edited message. Tap Reset to original, then try again.' }, 400)
+  }
+  let coverBytes = null
+  if (body.cover) {
+    coverBytes = readJpeg(body.cover)
+    if (!coverBytes) return json({ error: 'Couldn’t read the cover. Please try the photo again.' }, 400)
   }
 
   const row = await getRow(db, pid)
@@ -680,17 +743,19 @@ const handleSend = async (request, env, pid, deps) => {
   await db
     .prepare(
       `INSERT INTO gcu_sends (id, pid, user_id, method, destination, from_name, to_name, note, status, created_at,
-         custom_message, signature, custom_inside, artist, artist_url, artist_id, artist_store_id, artist_payout_cents)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         custom_message, signature, custom_inside, custom_cover, artist, artist_url, artist_id, artist_store_id, artist_payout_cents)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(id, pid, session.userId, method, destination, fromName, toName || null, note || null, now,
-      insideBytes ? customMessage || null : null, insideBytes ? signature || null : null, insideBytes ? 1 : 0,
+      insideBytes ? customMessage || null : null, insideBytes ? signature || null : null, insideBytes ? 1 : 0, coverBytes ? 1 : 0,
       row.artist || null, row.artist_url || null, row.artist_id ?? null, row.artist_store_id ?? null, artistPayoutCents)
     .run()
 
-  const copy = giftCopy({ fromName, toName, shareUrl, imageUrl: row.image3d_url || row.front_url, title: row.title, escapeHtml: deps.escapeHtml })
+  const coverUrl = coverBytes ? `${url.origin}/gcu/${pid}/gift/${id}/cover.jpg` : ''
+  const copy = giftCopy({ fromName, toName, shareUrl, imageUrl: coverUrl || row.image3d_url || row.front_url, title: row.title, escapeHtml: deps.escapeHtml })
   try {
     if (insideBytes) await putAsset(env, sendInsideAsset(id), insideBytes, 'image/jpeg')
+    if (coverBytes) await putAsset(env, sendCoverAsset(id), coverBytes, 'image/jpeg')
     if (method === 'email') await deps.sendEmailDelivery({ env, to: destination, copy })
     else await deps.sendTextDelivery({ env, to: destination, copy })
   } catch (error) {
@@ -731,6 +796,16 @@ const handleGift = async (env, pid, id) => {
     to: gift.to_name || '',
     note: gift.note || '',
     inside: gift.custom_inside ? `/gcu/${pid}/gift/${id}/inside.jpg` : null,
+    cover: gift.custom_cover ? `/gcu/${pid}/gift/${id}/cover.jpg` : null,
+  })
+}
+
+const handleGiftCover = async (env, pid, id) => {
+  const gift = await env.ACCOUNT_DB.prepare(`SELECT custom_cover FROM gcu_sends WHERE id = ? AND pid = ?`).bind(id, pid).first()
+  const found = gift?.custom_cover ? await getAsset(env, sendCoverAsset(id)) : null
+  if (!found) return json({ error: 'Not found.' }, 404)
+  return new Response(found.value, {
+    headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable' },
   })
 }
 
@@ -750,10 +825,13 @@ const route = async (request, env, url, { pid, action, id }, deps) => {
   if (method === 'GET' && action === 'info') return handleInfo(env, pid)
   if (method === 'GET' && action === 'preview') return handlePreview(env, pid)
   if (method === 'GET' && action === 'inside.jpg') return handleInsideImage(env, pid)
+  if (method === 'GET' && action === 'cover') return handleCover(env, pid)
+  if (method === 'GET' && action === 'cover.png') return handleCoverArt(env, pid)
   if (method === 'POST' && action === 'inside') return handleInsideUpload(request, env, pid, url)
-  if (method === 'POST' && action === 'send') return handleSend(request, env, pid, deps)
+  if (method === 'POST' && action === 'send') return handleSend(request, env, pid, deps, url)
   if (method === 'GET' && action === 'gift') return handleGift(env, pid, id)
   if (method === 'GET' && action === 'gift-inside') return handleGiftInside(env, pid, id)
+  if (method === 'GET' && action === 'gift-cover') return handleGiftCover(env, pid, id)
   if (method === 'GET' && action === 'tab') return handleTab(env, id, url.searchParams.get('o') === 'l')
   return json({ error: 'Not found.' }, 404)
 }
