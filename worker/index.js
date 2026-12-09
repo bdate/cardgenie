@@ -12,6 +12,7 @@ import OpenAI from 'openai'
 import Stripe from 'stripe'
 import { migrateAssetsToR2 } from './assets.js'
 import { currentQuarter, getArtistPayouts, handleGcuRequest, matchGcuPath } from './gcu.js'
+import { galleryDuplicateKey, selectVisibleGalleryCards } from './gallery-cards.js'
 import { addHit, checkRateLimits, cleanupRateLimits, countHit, nowSeconds, peekCount } from './rate-limits.js'
 import {
   MAX_COVER_IMAGE_BYTES,
@@ -9516,20 +9517,76 @@ const handleAdminCardGallery = async (request, env) => {
 
   const limit = Math.min(300, Math.max(1, Number(url.searchParams.get('limit')) || 200))
   const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0)
-  const countRow = await env.ACCOUNT_DB.prepare(`SELECT COUNT(*) AS n FROM cards`).first()
   const rows = await env.ACCOUNT_DB.prepare(
     `SELECT id, created_at, status, recipient_name, occasion, sender_name
      FROM cards
-     ORDER BY created_at DESC
-     LIMIT ? OFFSET ?`,
-  )
-    .bind(limit, offset)
-    .all()
+     ORDER BY created_at DESC`,
+  ).all()
 
   const list = rows.results || []
+  const nameKey = (row) =>
+    [row.recipient_name, row.occasion, row.sender_name].map((part) => String(part || '').trim().toLowerCase()).join('|')
+  const byName = new Map()
+  for (const row of list) {
+    const key = nameKey(row)
+    const members = byName.get(key)
+    if (members) members.push(row)
+    else byName.set(key, [row])
+  }
+  const clustered = []
+  for (const members of byName.values()) {
+    if (members.length > 1) clustered.push(...members)
+  }
+
+  const records = new Map()
+  const wentOut = new Set(clustered.filter((row) => row.status === 'sent').map((row) => row.id))
+  const clusteredIds = clustered.map((row) => row.id)
+  for (let index = 0; index < clusteredIds.length; index += 25) {
+    const batch = clusteredIds.slice(index, index + 25)
+    await Promise.all(
+      batch.map(async (id) => {
+        records.set(id, await getCardRecord(env, id).catch(() => null))
+      }),
+    )
+  }
+  const markWentOut = async (sql) => {
+    for (let index = 0; index < clusteredIds.length; index += 40) {
+      const batch = clusteredIds.slice(index, index + 40)
+      const found = await env.ACCOUNT_DB.prepare(sql.replace('IN (?)', `IN (${batch.map(() => '?').join(',')})`))
+        .bind(...batch)
+        .all()
+      for (const row of found.results || []) {
+        if (row.card_id) wentOut.add(row.card_id)
+      }
+    }
+  }
+  if (clusteredIds.length) {
+    try {
+      await markWentOut(
+        `SELECT DISTINCT card_id FROM deliveries WHERE status = 'sent' AND COALESCE(is_sender_copy, 0) = 0 AND card_id IN (?)`,
+      )
+    } catch (error) {
+      console.error('card gallery sent lookup failed', error)
+    }
+    try {
+      await markWentOut(`SELECT DISTINCT card_id FROM print_orders WHERE card_id IN (?)`)
+    } catch (error) {
+      console.error('card gallery print lookup failed', error)
+    }
+  }
+
+  const clusteredIdSet = new Set(clusteredIds)
+  const visible = selectVisibleGalleryCards(
+    list.map((row) => ({
+      ...row,
+      groupKey: clusteredIdSet.has(row.id) ? galleryDuplicateKey(row, records.get(row.id)) : `id:${row.id}`,
+      wentOut: wentOut.has(row.id),
+    })),
+  )
+  const page = visible.slice(offset, offset + limit)
   const cards = []
-  for (let index = 0; index < list.length; index += 40) {
-    const batch = list.slice(index, index + 40)
+  for (let index = 0; index < page.length; index += 40) {
+    const batch = page.slice(index, index + 40)
     const thumbs = await Promise.all(batch.map((row) => hasCoverThumb(env, row.id).catch(() => false)))
     batch.forEach((row, thumbIndex) => {
       cards.push({
@@ -9546,7 +9603,7 @@ const handleAdminCardGallery = async (request, env) => {
 
   return jsonResponse(request, env, {
     ok: true,
-    total: Number(countRow?.n) || cards.length,
+    total: visible.length,
     count: cards.length,
     cards,
   })
