@@ -656,8 +656,8 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
 .cover-editor .cover-item { margin-top: 16px; }
 .cover-editor .cover-label { display: block; margin-bottom: 6px; font-weight: 800; }
 .cover-editor button.cover-add {
-  display: flex; align-items: center; justify-content: center; gap: 10px;
-  width: 100%; min-height: 48px; padding: 8px 12px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  width: auto; max-width: 100%; min-height: 48px; padding: 8px 16px; cursor: pointer;
   border: 1.5px dashed rgba(63, 155, 145, 0.55); border-radius: 14px; background: #fff;
   color: var(--gcu-dark-teal); font-weight: 800;
 }
@@ -776,6 +776,7 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
 .msg-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: -2px 0 0; font-size: 0.82rem; }
 .msg-status { color: var(--gcu-grey); }
 .link-btn { flex: none; border: 0; padding: 0; background: none; color: var(--gcu-dark-teal); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.link-btn.wording-reset { font-size: 0.82rem; font-weight: 400; letter-spacing: 0; }
 .send-notice { min-height: 1.2em; margin: 0 0 10px; color: #b4442a; font-size: 0.86rem; font-weight: 700; }
 .send-notice.is-ok { color: var(--gcu-dark-teal); }
 .send-submit {
@@ -2080,7 +2081,7 @@ function textFields(i, showLabel) {
           <button type="button" class="send-secondary" data-cover-size="${i}" data-dir="1">Larger</button>
         </span>
       </div>
-      <div class="cover-links"><button type="button" class="link-btn" data-cover-reset="${i}" hidden>Use the original wording</button></div>
+      <div class="cover-links"><button type="button" class="link-btn wording-reset" data-cover-reset="${i}" hidden>Use the original wording</button></div>
     </div>`;
 }
 function coverEditorHtml() {
@@ -2227,6 +2228,7 @@ function readCoverPhoto(input) {
     if (prev && prev.src.startsWith("blob:")) URL.revokeObjectURL(prev.src);
     cover.photos[i] = img;
     cover.photoPlace[i] = { scale: 1, x: 0, y: 0 };
+    form.keepEmptyPhotos = false;
     syncCoverFields();
     paintCover();
     refreshCoverImage();
@@ -2358,13 +2360,37 @@ async function startSendFlow() {
     const coverReady = customCover(productInfo) ? ensureCover() : null;
     const card = await prepare(productInfo);
     if (coverReady) await coverReady;
+    pendingDraft = await readSendDraft();
+    if (pendingDraft) await applyCoverDraft(pendingDraft);
+    if (!edit.original) {
+      edit.original = normalizeMessage((productInfo.lines || []).join("\n"));
+      if (!edit.message) edit.message = edit.original;
+    }
+    if (pendingDraft && typeof pendingDraft.message === "string") {
+      edit.message = pendingDraft.message;
+      edit.signature = pendingDraft.signature || "";
+      const customInside = normalizeMessage(edit.message) !== edit.original || edit.signature.trim();
+      if (customInside) {
+        try {
+          const style = await getInsideStyle(productInfo);
+          const blob = await new Promise((resolve) => enlargeText(renderCustom(style, edit.message, edit.signature)).toBlob(resolve, "image/jpeg", 0.9));
+          if (blob) {
+            edit.blob = blob;
+            if (edit.url) URL.revokeObjectURL(edit.url);
+            edit.url = URL.createObjectURL(blob);
+          }
+        } catch {}
+      }
+    }
     const composed = await composedFront();
     if (composed) { card.front = composed.url; card.w = composed.w; card.h = composed.h; }
-    if (!edit.original && !edit.blob) {
-      edit.original = normalizeMessage((productInfo.lines || []).join("\n"));
-      edit.message = edit.original;
-    }
-    sendCard = { ...card, originalInside: card.inside, inside: edit.blob ? edit.url : card.inside, to: "You", from: "Greeting Card Universe" };
+    sendCard = {
+      ...card,
+      originalInside: card.inside,
+      inside: edit.blob ? edit.url : card.inside,
+      to: (pendingDraft?.to || "").trim() || "You",
+      from: (pendingDraft?.from || "").trim() || "Greeting Card Universe",
+    };
     after.innerHTML = "";
     startAnimation(sendCard, {
       top: `<button class="gcu-back" type="button" data-back>‹ Back to card details</button>`,
@@ -2406,8 +2432,94 @@ const CREDIT_PACKS = [
   { id: "108", credits: 108, price: 50 },
   { id: "222", credits: 222, price: 100 },
 ];
-// What they'd typed on the send form, kept while they're away at Stripe checkout.
+// Cover, inside message, and send fields, kept while they're away at Stripe checkout.
 const DRAFT_KEY = `gcuSendDraft:${PID}`;
+const DRAFT_TTL = 2 * 24 * 60 * 60 * 1000;
+const openDraftDb = () => new Promise((resolve, reject) => {
+  const req = indexedDB.open("gcu-send-draft", 1);
+  req.onupgradeneeded = () => {
+    if (!req.result.objectStoreNames.contains("cards")) req.result.createObjectStore("cards");
+  };
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+const draftGet = (key) => openDraftDb().then((db) => new Promise((resolve, reject) => {
+  const req = db.transaction("cards", "readonly").objectStore("cards").get(key);
+  req.onsuccess = () => resolve(req.result || null);
+  req.onerror = () => reject(req.error);
+}));
+const draftPut = (key, value) => openDraftDb().then((db) => new Promise((resolve, reject) => {
+  const tx = db.transaction("cards", "readwrite");
+  tx.objectStore("cards").put(value, key);
+  tx.oncomplete = () => resolve();
+  tx.onerror = () => reject(tx.error);
+}));
+const draftDelete = (key) => openDraftDb().then((db) => new Promise((resolve, reject) => {
+  const tx = db.transaction("cards", "readwrite");
+  tx.objectStore("cards").delete(key);
+  tx.oncomplete = () => resolve();
+  tx.onerror = () => reject(tx.error);
+})).catch(() => {});
+const draftFresh = (row) => row && (!row.savedAt || Date.now() - row.savedAt < DRAFT_TTL);
+async function readSendDraft() {
+  let stored = null;
+  try { stored = await draftGet(String(PID)); } catch {}
+  if (stored && !draftFresh(stored)) { draftDelete(String(PID)); stored = null; }
+  let quick = null;
+  try { quick = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null"); } catch {}
+  if (quick && !draftFresh(quick)) { sessionStorage.removeItem(DRAFT_KEY); quick = null; }
+  if (!stored && !quick) return null;
+  return { ...(stored || {}), ...(quick || {}), photos: stored?.photos || null };
+}
+function loadBlobImage(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("photo")); };
+    img.src = url;
+  });
+}
+async function applyCoverDraft(draft) {
+  const saved = draft?.cover;
+  if (!saved || !cover.ready) return;
+  const fonts = new Set();
+  (saved.textPlace || []).forEach((place, i) => {
+    const current = cover.textPlace[i];
+    if (!current || !place) return;
+    if (typeof place.text === "string") current.text = place.text.slice(0, 120);
+    if (typeof place.font === "string" && coverFontNames().includes(place.font)) {
+      current.font = place.font;
+      fonts.add(place.font);
+    }
+    if (/^#[0-9a-f]{6}$/i.test(place.color || "")) current.color = place.color;
+    if (Number.isFinite(place.size)) current.size = Math.min(280, Math.max(14, Math.round(place.size)));
+    if (Number.isFinite(place.cx)) current.cx = place.cx;
+    if (Number.isFinite(place.y)) current.y = place.y;
+  });
+  (saved.photoPlace || []).forEach((place, i) => {
+    if (!cover.photoPlace[i] || !place) return;
+    cover.photoPlace[i] = {
+      scale: Math.min(3.2, Math.max(0.35, Number(place.scale) || 1)),
+      x: Number(place.x) || 0,
+      y: Number(place.y) || 0,
+    };
+  });
+  if (Number.isInteger(saved.photoTab)) cover.photoTab = saved.photoTab;
+  if (Number.isInteger(saved.textTab)) cover.textTab = saved.textTab;
+  await Promise.all([...fonts].map((name) => document.fonts.load(name === "Poster" ? "400 64px Anton" : fontCss(name, 64)).catch(() => {})));
+  const photos = Array.isArray(draft.photos) ? draft.photos : [];
+  await Promise.all(photos.map((blob, i) => {
+    if (!blob || !cover.holes[i]) return null;
+    return loadBlobImage(blob).then((img) => { cover.photos[i] = img; }).catch(() => {});
+  }));
+}
+function clearSendDraft() {
+  pendingDraft = null;
+  try { sessionStorage.removeItem(DRAFT_KEY); } catch {}
+  draftDelete(String(PID));
+}
+window.addEventListener("pagehide", () => { persistSendDraft(); });
 const BILLING = (() => {
   const params = new URLSearchParams(location.search);
   const value = params.get("billing");
@@ -2422,10 +2534,12 @@ const applyCredits = (data) => {
   if (typeof data.paidCreditBalance === "number") form.credits = data.paidCreditBalance;
   if (typeof data.creditBalance === "number") { form.total = data.creditBalance; localStorage.setItem(CREDITS_KEY, String(data.creditBalance)); }
 };
-const form = { method: "email", timing: "now", session: readSession(), credits: null, total: null, codeSent: false, busy: "", buyOpen: false, keepDefaults: false };
+const form = { method: "email", timing: "now", session: readSession(), credits: null, total: null, codeSent: false, busy: "", buyOpen: false, keepDefaults: false, keepEmptyPhotos: false };
 const normalizeMessage = (s) => s.replace(/\r/g, "").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).join("\n").trim();
 // The sender's edits to the inside message; kept while they stay on this card.
 const edit = { original: "", message: "", signature: "", open: false, blob: null, url: "", pending: null, seq: 0 };
+let pendingDraft = null;
+let persistSendDraft = async () => {};
 
 function showSendForm() {
   if (after.querySelector("#sendTitle")) return;
@@ -2435,7 +2549,7 @@ function showSendForm() {
       <h2 id="insideEditTitle">Personalize the Inside</h2>
       <label><span>Message inside the card</span><textarea id="msgText" rows="5" maxlength="${MAX_MESSAGE_CHARS}"></textarea></label>
       <label><span>Sign it <small>(optional)</small></span><input id="msgSig" maxlength="60" autocomplete="off" placeholder="Love, Alex"></label>
-      <p class="msg-actions"><span class="msg-status" id="msgStatus" aria-live="polite"></span><button type="button" class="link-btn" data-reset-msg>Reset to original</button></p>
+      <p class="msg-actions"><span class="msg-status" id="msgStatus" aria-live="polite"></span><button type="button" class="link-btn wording-reset" data-reset-msg>Reset to original</button></p>
     </section>
     <section class="send-panel" aria-labelledby="sendTitle">
       ${panel.deliveryPanelHtml({ includeMail: false, appUrl: APP_URL, esc })}
@@ -2567,21 +2681,44 @@ function showSendForm() {
     notice("");
     renderAccount();
   };
-  const saveDraft = () => {
-    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
+  const photoBlob = (photo) => new Promise((resolve) => {
+    const max = 1800;
+    const scale = Math.min(1, max / Math.max(photo.naturalWidth || 1, photo.naturalHeight || 1));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round((photo.naturalWidth || 1) * scale));
+    canvas.height = Math.max(1, Math.round((photo.naturalHeight || 1) * scale));
+    canvas.getContext("2d").drawImage(photo, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.92);
+  });
+  const saveDraft = async () => {
+    const snap = {
+      savedAt: Date.now(),
       method: form.method, timing: form.timing, to: $("#sendTo").value, from: $("#sendFrom").value,
       dests: [...after.querySelectorAll("[data-dest]")].map((el) => el.value),
       consent: $("#sendConsent").checked, copy: $("#sendCopy").checked, copyEmail: $("#sendCopyEmail").value,
       date: $("#sendDate").value, time: $("#sendTime").value,
-      message: edit.message, signature: edit.signature,
+      message: $("#msgText").value, signature: $("#msgSig").value,
       paidBefore: form.credits ?? 0,
-    }));
+      cover: cover.ready ? {
+        textPlace: (cover.textPlace || []).map((place) => ({ text: place.text, font: place.font, color: place.color, size: place.size, cx: place.cx, y: place.y })),
+        photoPlace: (cover.photoPlace || []).map((place) => ({ scale: place.scale, x: place.x, y: place.y })),
+        photoTab: cover.photoTab || 0,
+        textTab: cover.textTab || 0,
+      } : null,
+    };
+    try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify(snap)); } catch {}
+    const photos = [];
+    if (cover.ready) {
+      for (const photo of cover.photos || []) photos.push(photo ? await photoBlob(photo) : null);
+    }
+    try { await draftPut(String(PID), { ...snap, photos }); } catch {}
   };
+  persistSendDraft = saveDraft;
   const buyCredits = async (packId) => {
     if (!form.session || form.busy) return;
     form.busy = `buy:${packId}`; renderAccount(); notice("");
     try {
-      saveDraft();
+      await saveDraft();
       const { res, data } = await postJson("/api/billing/checkout-session", { packId, returnPath: `/gcu/${PID}${DIRECT ? "/go" : ""}` }, form.session.token);
       if (res.status === 401) { localStorage.removeItem(SESSION_KEY); form.session = null; throw new Error("Confirm your mobile number again to buy credits."); }
       if (!res.ok || !data.url) throw new Error(data.error || "Couldn’t open checkout. Please try again.");
@@ -2591,9 +2728,7 @@ function showSendForm() {
     form.busy = ""; renderAccount();
   };
   const restoreDraft = () => {
-    let draft = null;
-    try { draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null"); } catch {}
-    sessionStorage.removeItem(DRAFT_KEY);
+    const draft = pendingDraft;
     if (!draft) return null;
     setMethod(draft.method === "text" || draft.method === "list" ? draft.method : "email");
     $("#sendTo").value = draft.to || "";
@@ -2611,10 +2746,12 @@ function showSendForm() {
       setTiming("later");
     }
     previewNames();
-    if (typeof draft.message === "string" && (normalizeMessage(draft.message) !== edit.original || String(draft.signature || "").trim())) {
+    if (typeof draft.message === "string") {
       $("#msgText").value = draft.message;
       $("#msgSig").value = draft.signature || "";
-      redraw();
+      edit.message = draft.message;
+      edit.signature = draft.signature || "";
+      if (normalizeMessage(draft.message) !== edit.original || edit.signature.trim()) redraw();
     }
     return draft;
   };
@@ -2702,6 +2839,21 @@ function showSendForm() {
       if (!iso) return notice("Choose a date and time.");
       if (new Date(iso).getTime() < Date.now() + 2 * 60 * 1000) return notice("Choose a time at least a few minutes from now.");
     }
+    const emptyPhotos = !cover.ready ? [] : cover.holes.map((_, i) => cover.photos[i] ? "" : (cover.holes.length > 1 ? `Photo ${i + 1}` : "Your photo")).filter(Boolean);
+    if (emptyPhotos.length && !form.keepEmptyPhotos) {
+      const items = emptyPhotos.map((label) => `<li><span class="default-warn-text">${esc(label)}</span></li>`).join("");
+      $("#defaultWarnSlot").innerHTML = `<div class="default-warn" role="alertdialog" aria-labelledby="photoWarnTitle">
+        <p id="photoWarnTitle" class="default-warn-title">Send without every photo?</p>
+        <p>These spots on the cover are still empty.</p>
+        <ul>${items}</ul>
+        <div class="default-warn-actions">
+          <button type="button" class="send-secondary" id="photoWarnAdd">Add a photo</button>
+          <button type="button" class="send-submit" id="photoWarnKeep">Send anyway</button>
+        </div>
+      </div>`;
+      $("#defaultWarnSlot").scrollIntoView({ block: "nearest" });
+      return;
+    }
     const defaults = unchangedLines();
     if (defaults.length && !form.keepDefaults) return showDefaultWarn(defaults);
     if (!form.session) return notice("Confirm your mobile number before sending. We’ll text you a one-time code.");
@@ -2747,6 +2899,7 @@ function showSendForm() {
       const used = SEND_COST * sent.length;
       const when = form.timing === "later" && last?.sendAt ? new Date(last.sendAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "";
       const copyNote = sent.some((data) => data.copyFailed) ? " The copy email didn’t go out." : "";
+      clearSendDraft();
       after.innerHTML = `
         <section class="send-panel send-done" aria-live="polite">
           <div class="big" aria-hidden="true">💌</div>
@@ -2816,6 +2969,7 @@ function showSendForm() {
       if (prev && String(prev.src).startsWith("blob:")) URL.revokeObjectURL(prev.src);
       cover.photos[i] = null;
       cover.photoPlace[i] = { scale: 1, x: 0, y: 0 };
+      form.keepEmptyPhotos = false;
       syncCoverFields();
       paintCover();
       refreshCoverImage();
@@ -2865,6 +3019,18 @@ function showSendForm() {
       renderAccount();
       return;
     }
+    if (e.target.id === "photoWarnAdd") {
+      form.keepEmptyPhotos = false;
+      $("#defaultWarnSlot").innerHTML = "";
+      const index = (cover.photos || []).findIndex((photo, i) => cover.holes[i] && !photo);
+      if (index >= 0) {
+        if (cover.holes.length > 1) selectCoverPart("photo", index);
+        after.querySelector(`[data-cover-pick="${index}"]`)?.scrollIntoView({ block: "nearest" });
+        after.querySelector(`[data-cover-file="${index}"]`)?.click();
+      }
+      return;
+    }
+    if (e.target.id === "photoWarnKeep") { form.keepEmptyPhotos = true; return submit(); }
     if (e.target.id === "defaultWarnKeep") { form.keepDefaults = true; return submit(); }
     if (e.target.id === "defaultWarnChange") {
       const lines = unchangedLines();
