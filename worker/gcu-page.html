@@ -285,13 +285,30 @@ body:not(.is-landscape) .open-card {
 .gift-buy p { margin: 0 auto 14px; max-width: 34em; color: var(--gcu-dark-grey); font-size: 0.92rem; }
 .gift-buy-btn {
   display: inline-flex; align-items: center; justify-content: center; width: min(100%, 340px); min-height: 50px; padding: 0 18px;
-  border-radius: 999px; background: var(--gcu-orange); color: #fff; font-size: 1.05rem; font-weight: 900; text-decoration: none;
-  box-shadow: 0 10px 22px rgba(245, 158, 51, 0.32);
+  border: 0; border-radius: 999px; background: var(--gcu-orange); color: #fff; font: inherit; font-size: 1.05rem; font-weight: 900;
+  text-decoration: none; cursor: pointer; box-shadow: 0 10px 22px rgba(245, 158, 51, 0.32);
 }
-.gift-buy .gift-buy-links { margin: 12px auto 0; font-size: 0.88rem; line-height: 1.9; }
-.gift-buy-links a { color: var(--gcu-dark-teal); font-weight: 700; }
-.gift-buy .gift-buy-fine { margin: 6px auto 0; color: var(--gcu-grey); font-size: 0.8rem; white-space: nowrap; }
-.gift-buy .nowrap { white-space: nowrap; }
+.gift-buy-btn:disabled { opacity: 0.7; cursor: default; }
+.gift-buy form { max-width: 420px; margin: 0 auto; text-align: left; }
+.gift-buy form label { display: grid; gap: 4px; margin: 0 0 10px; color: var(--gcu-ink); font-size: 0.86rem; font-weight: 700; }
+.gift-buy form input, .gift-buy form select {
+  width: 100%; border: 1px solid rgba(63, 155, 145, 0.35); border-radius: 12px; padding: 10px 12px;
+  background: #fff; color: #222; font: inherit; font-size: 16px; font-weight: 400;
+}
+.gift-buy form input:focus, .gift-buy form select:focus { outline: 2px solid rgba(245, 158, 51, 0.6); outline-offset: 1px; }
+.gift-buy-row { display: grid; grid-template-columns: 1fr 88px 108px; gap: 10px; }
+.gift-buy .field-optional { color: var(--gcu-grey); font-weight: 600; }
+.gift-buy .field-notice { margin: 0 0 10px; color: #b4442a; font-size: 0.86rem; font-weight: 700; text-align: center; }
+.gift-buy .field-notice:empty { display: none; margin: 0; }
+.gift-buy-actions { margin-top: 4px; text-align: center; }
+.gift-buy-actions .gift-buy-btn { margin-bottom: 8px; }
+.gift-buy .gift-buy-note { margin: 0 auto 14px; color: var(--gcu-grey); font-size: 0.8rem; text-align: center; }
+.gift-buy-actions .gift-buy-note { margin: 0 auto 10px; }
+.gift-buy-secure { display: block; margin-top: 4px; }
+@media (max-width: 420px) {
+  .gift-buy-row { grid-template-columns: 1fr 96px; }
+  .gift-buy-row label:first-child { grid-column: 1 / -1; }
+}
 .gcu-footer { margin-top: 18px; text-align: center; font-size: 0.78rem; color: var(--gcu-grey); }
 .gcu-footer a { color: var(--gcu-dark-teal); font-weight: 700; }
 .gcu-back { display: inline-block; margin: 0 0 12px; border: 0; padding: 0; background: none; color: var(--gcu-dark-teal); font-size: 0.86rem; font-weight: 700; cursor: pointer; }
@@ -2549,6 +2566,16 @@ const BILLING = (() => {
   history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
   return value === "success" ? "success" : "cancel";
 })();
+const KEEPSAKE = (() => {
+  const params = new URLSearchParams(location.search);
+  const value = params.get("keepsake");
+  if (!value) return "";
+  params.delete("keepsake");
+  const rest = params.toString();
+  history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
+  return value === "success" ? "success" : "cancel";
+})();
+const GIFT_STATES = ["AL","AK","AZ","AR","CA","CO","CT","DE","DC","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME","MD","MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC","SD","TN","TX","UT","VT","VA","WA","WV","WI","WY"];
 // GCU sends can only use purchased credits; form.credits is that number, form.total the whole balance.
 const applyCredits = (data) => {
   if (typeof data.paidCreditBalance === "number") form.credits = data.paidCreditBalance;
@@ -3145,30 +3172,120 @@ async function openGift() {
       const front = await loadImage(card.front).catch(() => null);
       if (front) { card.w = front.naturalWidth; card.h = front.naturalHeight; }
     }
-    const productUrl = info.productUrl || `${G}/${PID}`;
     const footer = `<p class="gcu-footer">Sent with <a href="${G}/" target="_blank" rel="noopener">Greeting Card Universe</a> · GCU Card# ${esc(PID)}</p>`;
     const note = gift.note ? `<section class="gift-note"><h2>A note from ${esc(gift.from)}</h2><p>${esc(gift.note)}</p></section>` : "";
-    // Like Card Genie's keepsake offer: shown once they've opened the card to the inside.
-    const buyPanel = `
+    // Same $5 keepsake as Card Genie: shown once they've opened the card to the inside.
+    const fromLine = gift.from ? ` from ${esc(gift.from)}` : "";
+    const stateOptions = GIFT_STATES.map((state) => `<option value="${state}">${state}</option>`).join("");
+    const buyPanel = KEEPSAKE === "success" ? `
+      <section class="gift-buy" aria-labelledby="buyTitle">
+        <h2 id="buyTitle">Your keepsake is on its way</h2>
+        <p role="status">Thank you! We’re printing your card and will mail it from Northern California. Watch your email for your order confirmation.</p>
+      </section>` : `
       <section class="gift-buy" aria-labelledby="buyTitle">
         <span class="gift-buy-kicker">Want this card mailed to you?</span>
-        <h2 id="buyTitle">${info.price ? `Get it printed for ${esc(money(info.price))}` : "Get it printed"}</h2>
-        <p>Greeting Card Universe prints this card on premium cardstock and mails it to you or anyone you choose, <span class="nowrap">next business day.</span></p>
-        <a class="gift-buy-btn" href="${esc(addToCartUrl(PID))}">Buy this card${info.price ? ` · ${esc(money(info.price))}` : ""}</a>
-        <p class="gift-buy-links"><a href="${esc(personalizeUrl(PID))}">Personalize the inside &amp; buy</a><br><a href="${esc(productUrl)}">See card details</a></p>
-        <p class="gift-buy-fine">You can fully personalize the inside message.</p>
+        <h2 id="buyTitle">Just $5, shipping included.</h2>
+        <p>We’ll print your card${fromLine} on premium cardstock and mail it.</p>
+        ${KEEPSAKE === "cancel" ? `<p class="gift-buy-note" role="status">Checkout canceled. No payment was taken.</p>` : ""}
+        <div data-buy-offer>
+          <button class="gift-buy-btn" type="button" data-buy-open>Buy this card · $5</button>
+        </div>
+        <form id="giftBuyForm" data-buy-form hidden>
+          <label>Your name<input name="name" autocomplete="shipping name" value="${esc(gift.to || "")}"></label>
+          <label>Street address<input name="line1" autocomplete="shipping address-line1"></label>
+          <label><span>Apt, suite, unit <span class="field-optional">(optional)</span></span><input name="line2" autocomplete="shipping address-line2"></label>
+          <div class="gift-buy-row">
+            <label>City<input name="city" autocomplete="shipping address-level2"></label>
+            <label>State<select name="state" autocomplete="shipping address-level1"><option value="">State</option>${stateOptions}</select></label>
+            <label>ZIP<input name="zip" inputmode="numeric" autocomplete="shipping postal-code"></label>
+          </div>
+          <label>Email for your order confirmation<input name="email" type="email" inputmode="email" autocomplete="email"></label>
+          <p class="field-notice" role="status"></p>
+          <div class="gift-buy-actions">
+            <button class="gift-buy-btn" type="submit">Continue to payment · $5</button>
+            <p class="gift-buy-note">US addresses only. Mailed via USPS with a regular stamp, usually arriving in 3 to 7 business days.<span class="gift-buy-secure">Secure payment by Stripe.</span></p>
+            <button class="text-action-link" type="button" data-buy-close>Not now</button>
+          </div>
+        </form>
       </section>`;
+    const paintGift = (showBuy) => { after.innerHTML = note + (showBuy ? buyPanel : "") + footer; };
     let offered = false;
     startAnimation({ ...card, from: gift.from, to: gift.to || "You" }, {
-      onSettled: () => { after.innerHTML = note + footer; },
+      onSettled: () => { offered = Boolean(KEEPSAKE); paintGift(offered); },
       onStep: (step) => {
         if (step !== "inside" || offered) return;
         offered = true;
-        after.innerHTML = note + buyPanel + footer;
+        paintGift(true);
       },
     });
   } catch (err) {
     setStatus(err.message || "Something went wrong.", true);
+  }
+}
+
+const giftField = (form, name) => String(form.elements[name]?.value || "").trim();
+after.addEventListener("click", (e) => {
+  if (e.target.closest("[data-buy-open]")) {
+    const offer = after.querySelector("[data-buy-offer]");
+    const form = after.querySelector("[data-buy-form]");
+    if (!offer || !form) return;
+    offer.hidden = true;
+    form.hidden = false;
+    form.querySelector("[name=name]")?.focus();
+    return;
+  }
+  if (e.target.closest("[data-buy-close]")) {
+    const offer = after.querySelector("[data-buy-offer]");
+    const form = after.querySelector("[data-buy-form]");
+    if (!offer || !form) return;
+    form.hidden = true;
+    offer.hidden = false;
+  }
+});
+after.addEventListener("submit", (e) => {
+  if (e.target.id !== "giftBuyForm") return;
+  e.preventDefault();
+  startGiftCheckout(e.target);
+});
+async function startGiftCheckout(form) {
+  const notice = form.querySelector(".field-notice");
+  const button = form.querySelector("[type=submit]");
+  const shipTo = {
+    name: giftField(form, "name"),
+    line1: giftField(form, "line1"),
+    line2: giftField(form, "line2"),
+    city: giftField(form, "city"),
+    state: giftField(form, "state").toUpperCase(),
+    zip: giftField(form, "zip").replace(/\s+/g, ""),
+  };
+  const email = giftField(form, "email");
+  const problem = !shipTo.name ? "Enter your name."
+    : !shipTo.line1 ? "Enter your street address."
+    : !shipTo.city ? "Enter your city."
+    : !GIFT_STATES.includes(shipTo.state) ? "Choose your state."
+    : !/^\d{5}(-\d{4})?$/.test(shipTo.zip) ? "Enter a valid ZIP code."
+    : !email ? "Enter your email so we can send your order confirmation."
+    : !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? "Enter a complete email address."
+    : "";
+  if (problem) { notice.textContent = problem; return; }
+  notice.textContent = "";
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "Preparing your card…";
+  try {
+    const res = await fetch(`${API}/gift/${GIFT_ID}/print`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ shipTo, email }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.url) throw new Error(data.error || "Unable to start checkout.");
+    location.href = data.url;
+  } catch (err) {
+    notice.textContent = err.message || "Unable to start checkout.";
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.textContent = "Continue to payment · $5";
   }
 }
 

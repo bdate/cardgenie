@@ -11,7 +11,7 @@ import { REMINDER_PLAN_CENTS, REMINDER_PLAN_CREDITS } from './reminder-dates.js'
 import OpenAI from 'openai'
 import Stripe from 'stripe'
 import { migrateAssetsToR2 } from './assets.js'
-import { currentQuarter, deliverDueGcuSends, getArtistPayouts, handleGcuRequest, matchGcuPath } from './gcu.js'
+import { currentQuarter, deliverDueGcuSends, getArtistPayouts, handleGcuRequest, loadGiftPrintFiles, matchGcuPath } from './gcu.js'
 import { galleryDuplicateKey, selectVisibleGalleryCards } from './gallery-cards.js'
 import { addHit, checkRateLimits, cleanupRateLimits, countHit, nowSeconds, peekCount } from './rate-limits.js'
 import {
@@ -4268,6 +4268,87 @@ const handleRecipientPrintCheckout = async (request, env) => {
   }
 }
 
+const handleGcuRecipientPrintCheckout = async (request, env, pid, giftId) => {
+  const stripe = getStripe(env)
+  if (!stripe || !env.CARD_STORE) {
+    return jsonResponse(request, env, { error: 'Printed cards are not available right now.' }, 503)
+  }
+
+  const checkoutLimited = await checkRateLimits(env, `recipient-print:${clientIp(request)}`, RECIPIENT_PRINT_LIMITS)
+  if (checkoutLimited) {
+    return rateLimitedResponse(request, env, checkoutLimited)
+  }
+
+  try {
+    const body = (await readJson(request)) || {}
+    const shipTo = normalizeMailingAddress(body.shipTo, 'mailing')
+    const email = normalizeEmailAddress(body.email)
+    const files = await loadGiftPrintFiles(env, pid, giftId)
+    if (files.error) {
+      return jsonResponse(request, env, { error: files.error }, files.status || 422)
+    }
+
+    const pendingId = crypto.randomUUID()
+    const returnBase = getCheckoutReturnBaseUrl(request, env)
+    const shareUrl = `${returnBase}/gcu/${pid}?s=${encodeURIComponent(giftId)}`
+    await env.CARD_STORE.put(
+      `${RECIPIENT_PRINT_PENDING_PREFIX}${pendingId}`,
+      JSON.stringify({
+        cardId: `gcu-${pid}`,
+        shipTo,
+        email,
+        cover: files.cover,
+        inside: files.inside,
+        coverThumb: files.coverThumb,
+        insideThumb: files.insideThumb,
+        createdAt: new Date().toISOString(),
+        source: 'gcu',
+        gcuPid: pid,
+        shareUrl,
+        details: {
+          occasion: files.title || 'greeting card',
+          recipientName: files.toName || shipTo.name,
+        },
+      }),
+      { expirationTtl: 3 * 24 * 60 * 60 },
+    )
+
+    const sender = String(files.fromName || 'someone').slice(0, 80)
+    const checkoutSession = await stripe.checkout.sessions.create({
+      mode: 'payment',
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: 'usd',
+            unit_amount: RECIPIENT_PRINT_PRICE_CENTS,
+            product_data: {
+              name: 'Printed Card Genie keepsake card',
+              description: `Your card from ${sender}, printed and mailed to you. Shipping included.`,
+            },
+          },
+        },
+      ],
+      customer_email: email,
+      success_url: `${shareUrl}&keepsake=success`,
+      cancel_url: `${shareUrl}&keepsake=cancel`,
+      metadata: { kind: 'recipient_print', pendingId, cardId: `gcu-${pid}` },
+      integration_identifier: `card-genie-keepsake-${pendingId.slice(0, 8)}`,
+    })
+    if (!checkoutSession.url) {
+      return jsonResponse(request, env, { error: 'Unable to start checkout.' }, 500)
+    }
+    return jsonResponse(request, env, { ok: true, url: checkoutSession.url })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to start checkout.'
+    const isValidation = /enter|choose|provide|valid|united states|zip|state|street|name|city|image|email|@/i.test(message)
+    if (!isValidation) {
+      console.error('GCU recipient print checkout failed.', error)
+    }
+    return jsonResponse(request, env, { error: message }, isValidation ? 400 : 500)
+  }
+}
+
 const fulfillRecipientPrintOrder = async (request, env, checkoutSession) => {
   const pendingId = String(checkoutSession?.metadata?.pendingId || '')
   const doneKey = `${RECIPIENT_PRINT_DONE_PREFIX}${checkoutSession.id}`
@@ -4307,13 +4388,15 @@ const fulfillRecipientPrintOrder = async (request, env, checkoutSession) => {
   const supportCopy = buildPrintOrderEmailCopy({
     cardId: pending.cardId,
     orderCode,
-    shareUrl: getShareUrl(request, env, pending.cardId),
+    shareUrl: pending.shareUrl || getShareUrl(request, env, pending.cardId),
     mailFrom: DEFAULT_PRINT_MAIL_FROM,
     shipTo: pending.shipTo,
-    details: record?.details || {},
+    details: record?.details || pending.details || {},
     shopperEmail: pending.email,
   })
-  const keepsakeNote = 'Recipient keepsake order: paid $5.00 by card (shipping included). Mail it to the recipient below.'
+  const keepsakeNote = pending.gcuPid
+    ? `Recipient keepsake order: paid $5.00 by card (shipping included). Greeting Card Universe card ${pending.gcuPid}. Mail the attached card to the recipient below.`
+    : 'Recipient keepsake order: paid $5.00 by card (shipping included). Mail it to the recipient below.'
   supportCopy.subject = `Recipient keepsake · ${supportCopy.subject}`
   supportCopy.text = `${keepsakeNote}\n\n${supportCopy.text}`
   supportCopy.html = `<p style="margin:0 0 12px;font-family:Arial,sans-serif;"><strong>${keepsakeNote}</strong></p>${supportCopy.html}`
@@ -4344,24 +4427,30 @@ const fulfillRecipientPrintOrder = async (request, env, checkoutSession) => {
         orderCode,
         shipTo: pending.shipTo,
         mailFrom: DEFAULT_PRINT_MAIL_FROM,
+        hasCoverPreview: Boolean(pending.coverThumb),
+        hasInsidePreview: Boolean(pending.insideThumb),
         askReview: !(await hasLeftReview(env, { email: pending.email })),
       }),
       attachments: [
-        {
-          filename: 'print-cover-thumb.jpg',
-          type: pending.coverThumb.type || 'image/jpeg',
-          content: pending.coverThumb.content,
-          disposition: 'inline',
-          contentId: 'print-cover-thumb',
-        },
-        {
-          filename: 'print-inside-thumb.png',
-          type: pending.insideThumb.type || 'image/png',
-          content: pending.insideThumb.content,
-          disposition: 'inline',
-          contentId: 'print-inside-thumb',
-        },
-      ],
+        pending.coverThumb
+          ? {
+              filename: 'print-cover-thumb.jpg',
+              type: pending.coverThumb.type || 'image/jpeg',
+              content: pending.coverThumb.content,
+              disposition: 'inline',
+              contentId: 'print-cover-thumb',
+            }
+          : null,
+        pending.insideThumb
+          ? {
+              filename: 'print-inside-thumb.png',
+              type: pending.insideThumb.type || 'image/png',
+              content: pending.insideThumb.content,
+              disposition: 'inline',
+              contentId: 'print-inside-thumb',
+            }
+          : null,
+      ].filter(Boolean),
     })
   } catch (error) {
     console.error('Recipient keepsake confirmation email failed.', error)
@@ -9721,6 +9810,11 @@ const handleRequest = async (request, env, ctx) => {
     } catch {
       return jsonResponse(request, env, { error: 'Event storage unavailable.' }, 503)
     }
+  }
+
+  const gcuPrint = url.pathname.match(/^\/gcu\/0*(\d{1,10})\/gift\/([A-Za-z0-9]{6,24})\/print\/?$/i)
+  if (request.method === 'POST' && gcuPrint) {
+    return handleGcuRecipientPrintCheckout(request, env, gcuPrint[1], gcuPrint[2])
   }
 
   const gcuPath = matchGcuPath(url.pathname)

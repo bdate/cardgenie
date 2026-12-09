@@ -34,3 +34,14 @@ test('gcu /go serves the card page and leaves the product address alone', () => 
   assert.equal(returnPath.test('/gcu/1898734/go'), true)
   assert.equal(returnPath.test('/gcu/1898734/info'), false)
 })
+
+test('a received GCU card offers the $5 Stripe keepsake', () => {
+  assert.match(html, /Just \$5, shipping included/)
+  assert.match(html, /Buy this card · \$5/)
+  assert.match(html, /Continue to payment · \$5/)
+  assert.match(html, /\/gift\/\$\{GIFT_ID\}\/print/)
+  assert.doesNotMatch(html, /Get it printed for/)
+  assert.equal(matchGcuPath('/gcu/1596890/gift/abcdefgh/print'), null)
+  assert.match(checkout, /gcuPrint = url\.pathname\.match/)
+  assert.match(checkout, /handleGcuRecipientPrintCheckout/)
+})

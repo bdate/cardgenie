@@ -7,6 +7,7 @@
 // inside message at print size (it needs canvas + web fonts) and uploads it to KV for next time.
 import { TEST_LOGIN_PHONE, ensureAccountUser, getAccountForSession } from './account-db.js'
 import { getAsset, putAsset } from './assets.js'
+import { createCoverThumbJpeg } from './cover-thumbs.js'
 import { fetchCoverLayout } from './gcu-cover.js'
 import pageHtml from './gcu-page.html'
 import sendCardPanelSource from '../shared/send-card-panel.txt'
@@ -945,6 +946,86 @@ const handleGiftCover = async (env, pid, id) => {
   return new Response(found.value, {
     headers: { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable' },
   })
+}
+
+const toBase64 = (bytes) => {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  let binary = ''
+  for (let i = 0; i < data.length; i += 0x8000) {
+    binary += String.fromCharCode.apply(null, data.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+const imageFile = (bytes) => {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
+  if (data.length < 1000 || data.length > MAX_INSIDE_BYTES) return null
+  const jpeg = data[0] === 0xff && data[1] === 0xd8
+  const png = data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47
+  if (!jpeg && !png) return null
+  return { type: jpeg ? 'image/jpeg' : 'image/png', content: toBase64(data) }
+}
+
+const fetchImageFile = async (url) => {
+  if (!url) return null
+  const res = await fetchGcu(url).catch(() => null)
+  if (!res?.ok || !(res.headers.get('content-type') || '').startsWith('image/')) return null
+  return imageFile(await res.arrayBuffer())
+}
+
+const thumbFile = async (image) => {
+  try {
+    const jpeg = await createCoverThumbJpeg(`data:${image.type};base64,${image.content}`)
+    return imageFile(jpeg)
+  } catch (error) {
+    console.error('gcu print thumb', error)
+    return null
+  }
+}
+
+// The card the recipient actually opened: their custom cover and inside when the sender
+// changed them, otherwise the catalog images. Used for the $5 Stripe keepsake print.
+export const loadGiftPrintFiles = async (env, pid, id) => {
+  gcuFetchKey = String(env.GCU_FETCH_KEY || '')
+  if (!env.ACCOUNT_DB) return { error: 'Printed cards are not available right now.', status: 503 }
+  const gift = await env.ACCOUNT_DB
+    .prepare(
+      `SELECT id, from_name, to_name, custom_inside, custom_cover FROM gcu_sends
+       WHERE id = ? AND pid = ? AND status = 'sent'`,
+    )
+    .bind(id, pid)
+    .first()
+  if (!gift) return { error: 'This card is no longer available to print.', status: 404 }
+  const row = await getRow(env.ACCOUNT_DB, pid)
+
+  let cover = null
+  if (gift.custom_cover) {
+    const found = await getAsset(env, sendCoverAsset(id))
+    cover = found?.value ? imageFile(found.value) : null
+  } else {
+    cover = await fetchImageFile(row?.front_url)
+  }
+  if (!cover) return { error: 'This card’s cover isn’t available to print right now.', status: 422 }
+
+  let inside = null
+  if (gift.custom_inside) {
+    const found = await getAsset(env, sendInsideAsset(id))
+    inside = found?.value ? imageFile(found.value) : null
+  } else {
+    const found = await getAsset(env, insideAsset(pid))
+    inside = found?.value ? imageFile(found.value) : null
+  }
+  if (!inside) return { error: 'This card’s inside isn’t available to print right now.', status: 422 }
+
+  return {
+    fromName: gift.from_name || '',
+    toName: gift.to_name || '',
+    title: row?.title || '',
+    cover,
+    inside,
+    coverThumb: await thumbFile(cover),
+    insideThumb: await thumbFile(inside),
+  }
 }
 
 const handleGiftInside = async (env, pid, id) => {
