@@ -767,7 +767,7 @@ const handleSend = async (request, env, pid, deps, url) => {
   let insideBytes = null
   if (body.inside) {
     insideBytes = readJpeg(body.inside)
-    if (!insideBytes) return json({ error: 'Couldn’t read your edited message. Tap Reset to original, then try again.' }, 400)
+    if (!insideBytes) return json({ error: 'Couldn’t read your edited message. Tap Reset to original message, then try again.' }, 400)
   }
   let coverBytes = null
   if (body.cover) {
@@ -841,16 +841,29 @@ const handleSend = async (request, env, pid, deps, url) => {
   const id = newSendId()
   const shareUrl = `${appUrl(env)}/gcu/${pid}?s=${id}`
   const artistPayoutCents = session.phoneE164 === TEST_LOGIN_PHONE ? 0 : ARTIST_PAYOUT_CENTS
-  await db
-    .prepare(
-      `INSERT INTO gcu_sends (id, pid, user_id, method, destination, from_name, to_name, note, status, created_at,
-         custom_message, signature, custom_inside, custom_cover, artist, artist_url, artist_id, artist_store_id, artist_payout_cents, copy_to)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  try {
+    await db
+      .prepare(
+        `INSERT INTO gcu_sends (id, pid, user_id, method, destination, from_name, to_name, note, status, created_at,
+           custom_message, signature, custom_inside, custom_cover, artist, artist_url, artist_id, artist_store_id, artist_payout_cents, copy_to)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(id, pid, session.userId, method, destination, fromName, toName || null, note || null, now,
+        insideBytes ? customMessage || null : null, insideBytes ? signature || null : null, insideBytes ? 1 : 0, coverBytes ? 1 : 0,
+        row.artist || null, row.artist_url || null, row.artist_id ?? null, row.artist_store_id ?? null, artistPayoutCents, copyTo || null)
+      .run()
+  } catch (error) {
+    console.error('gcu send save', pid, error)
+    balance = await refundGcuCharge(db, session.userId, pid)
+    return json(
+      {
+        error: 'Sending isn’t working right now, so your credits weren’t used. Please try again in a few minutes.',
+        creditBalance: balance.total,
+        paidCreditBalance: balance.paid,
+      },
+      502,
     )
-    .bind(id, pid, session.userId, method, destination, fromName, toName || null, note || null, now,
-      insideBytes ? customMessage || null : null, insideBytes ? signature || null : null, insideBytes ? 1 : 0, coverBytes ? 1 : 0,
-      row.artist || null, row.artist_url || null, row.artist_id ?? null, row.artist_store_id ?? null, artistPayoutCents, copyTo || null)
-    .run()
+  }
 
   const coverUrl = coverBytes ? `${url.origin}/gcu/${pid}/gift/${id}/cover.jpg` : ''
   const message = {

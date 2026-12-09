@@ -27,5 +27,7 @@ test('unchanged default wording is listed, and edited lines are not', () => {
   )
   assert.match(defaultTextWarningHtml(lines, (value) => value), /1999/)
   assert.match(defaultTextWarningHtml(lines, (value) => value), /Keep the default text/)
+  assert.match(defaultTextWarningHtml(lines, (value) => value), /You haven’t changed this wording\./)
+  assert.doesNotMatch(defaultTextWarningHtml(lines, (value) => value), /Send the card with it/)
   assert.equal(unchangedDefaultLines({ cover: [], inside: { original: '', current: '' } }).length, 0)
 })

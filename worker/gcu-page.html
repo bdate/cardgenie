@@ -723,6 +723,7 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
   display: inline-block; padding: 0; border: 0; background: none; color: var(--gcu-dark-teal);
   font: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 0.18em; cursor: pointer;
 }
+.text-action-link.delivery-add-recipient { font-size: 0.86rem; font-weight: 400; }
 .send-panel label.sender-copy { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; font-weight: 750; }
 .send-panel label.sender-copy input { width: 18px; height: 18px; margin: 0; }
 .default-warn { margin: 0 0 14px; padding: 14px; border-radius: 16px; background: #fff8f3; border: 1px solid rgba(245, 158, 51, 0.55); }
@@ -2081,7 +2082,7 @@ function textFields(i, showLabel) {
           <button type="button" class="send-secondary" data-cover-size="${i}" data-dir="1">Larger</button>
         </span>
       </div>
-      <div class="cover-links"><button type="button" class="link-btn wording-reset" data-cover-reset="${i}" hidden>Use the original wording</button></div>
+      <div class="cover-links"><button type="button" class="link-btn wording-reset" data-cover-reset="${i}" hidden>Reset to original message</button></div>
     </div>`;
 }
 function coverEditorHtml() {
@@ -2549,7 +2550,7 @@ function showSendForm() {
       <h2 id="insideEditTitle">Personalize the Inside</h2>
       <label><span>Message inside the card</span><textarea id="msgText" rows="5" maxlength="${MAX_MESSAGE_CHARS}"></textarea></label>
       <label><span>Sign it <small>(optional)</small></span><input id="msgSig" maxlength="60" autocomplete="off" placeholder="Love, Alex"></label>
-      <p class="msg-actions"><span class="msg-status" id="msgStatus" aria-live="polite"></span><button type="button" class="link-btn wording-reset" data-reset-msg>Reset to original</button></p>
+      <p class="msg-actions"><span class="msg-status" id="msgStatus" aria-live="polite"></span><button type="button" class="link-btn wording-reset" data-reset-msg>Reset to original message</button></p>
     </section>
     <section class="send-panel" aria-labelledby="sendTitle">
       ${panel.deliveryPanelHtml({ includeMail: false, appUrl: APP_URL, esc })}

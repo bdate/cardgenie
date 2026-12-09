@@ -119,7 +119,7 @@ export const defaultTextWarningHtml = (lines, esc = (value) => value) => {
     .join('')
   return `<div class="default-warn" role="alertdialog" aria-labelledby="defaultWarnTitle">
       <p id="defaultWarnTitle" class="default-warn-title">Keep the default text?</p>
-      <p>You haven’t changed this wording. Send the card with it?</p>
+      <p>You haven’t changed this wording.</p>
       <ul>${items}</ul>
       <div class="default-warn-actions">
         <button type="button" class="send-secondary" id="defaultWarnChange">Change it</button>
