@@ -642,6 +642,15 @@ body.product-mode .gcu-send-btn.is-mobile { gap: 9px; width: 268px; height: 32px
 body.product-mode .gcu-send-btn.is-mobile svg { width: 21px; height: 21px; }
 body.product-mode .gcu-send-btn.is-mobile b { font-size: 15px; }
 body.product-mode .gcu-send-btn.is-mobile small { font-size: 10.5px; }
+body.product-mode .gcu-send-link {
+  margin: 8px 0 2px; text-align: center; color: #7d7d7d;
+  font-family: Arial, Helvetica, sans-serif; font-size: 14px; font-weight: normal;
+}
+body.product-mode .gcu-send-link button {
+  border: 0; padding: 0; background: none; color: rgb(132, 155, 205);
+  font: inherit; font-weight: bold; text-decoration: underline; cursor: pointer;
+}
+body.product-mode .gcu-m .gcu-send-link { flex: 0 0 100%; margin: 8px 0 0; }
 body.product-mode .gcu-share a + a { margin-left: 20px; }
 
 /* ---------- Send form (after the envelope plays) ---------- */
@@ -1431,8 +1440,7 @@ const isLandscape = (info) => {
 const addToCartUrl = (pid) => `${G}/shopping/add_item.asp?pid=${encodeURIComponent(pid)}&ref=details_add_to-cart`;
 const personalizeUrl = (pid, src = "cd") => `${G}/shopping/message.asp?do_add=1&pid=${encodeURIComponent(pid)}&src=${src}`;
 const helpUrl = (anchor = "") => `${G}/help/card_shopper_help.asp${anchor}`;
-const ENVELOPE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="m3 6 9 7 9-7"/></svg>`;
-const sendButton = (cls) => `<button type="button" class="gcu-send-btn ${cls}" data-send>${ENVELOPE_ICON}<span><b>Send Card Digitally Now</b><small>by text or email</small></span></button>`;
+const sendLink = () => `<p class="gcu-send-link">or <button type="button" data-send>Send Card Digitally Now</button></p>`;
 
 const PREV_KEY = "gcuPreviouslyViewed";
 const previouslyViewed = (info) => {
@@ -1588,7 +1596,7 @@ function desktopView(info, prev) {
         <a href="${addToCartUrl(PID)}" rel="nofollow"><img src="${gimg("/images/gcu/add_to_cart_dec_2010.gif")}" alt="Add to Cart" width="168" height="39" border="0"></a>
         &nbsp;
         <a href="${personalizeUrl(PID)}"><img src="${gimg("/images/gcu/personalize_card_dec_2010.gif")}" alt="Personalize Inside" width="168" height="39" border="0"></a>
-        <div class="gcu-send-row">${sendButton("is-desktop")}</div>
+        ${sendLink()}
        </div>
        <div>
         <div id="details" style="width:521px; margin-left: 24px; position: relative">
@@ -1730,7 +1738,7 @@ function mobileView(info) {
    <div class="cd_buttons_div">
     <a href="${addToCartUrl(PID)}" rel="nofollow"><img src="${gimg("/images/gcu/add_to_cart_dec_2010.gif")}" class="cd_add_img" border="0" alt="Add to Cart"></a>
     <a href="${personalizeUrl(PID, "cdm")}"><img src="${gimg("/images/gcu/personalize_card_dec_2010.gif")}" border="0" alt="Personalize Inside"></a>
-    <div class="gcu-send-row">${sendButton("is-mobile")}</div>
+    ${sendLink()}
    </div>
   </div>
   <div class="cd_details_div">
