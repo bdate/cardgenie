@@ -2053,7 +2053,7 @@ function photoFields(i, showLabel) {
   return `<div class="cover-item">
       ${showLabel ? `<span class="cover-label">${cover.holes.length > 1 ? `Photo ${i + 1}` : "Your photo"}</span>` : ""}
       <button type="button" class="cover-add" data-cover-pick="${i}"><img class="cover-thumb" alt="" hidden><span class="cover-add-label">Add a photo</span></button>
-      <input class="cover-file" data-cover-file="${i}" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
+      <input class="cover-file" data-cover-file="${i}" type="file" accept="image/jpeg,image/png,image/webp,image/gif"${cover.holes.length > 1 ? " multiple" : ""} hidden>
       <div class="cover-tools" data-cover-photo-tools="${i}" hidden>
         <span class="cover-size">
           <button type="button" class="send-secondary" data-cover-scale="${i}" data-dir="-1">Smaller</button>
@@ -2150,13 +2150,16 @@ function hitText(p) {
   }
   return null;
 }
-function hitPhoto(p) {
+function hitHole(p) {
   for (let i = cover.holes.length - 1; i >= 0; i--) {
-    if (!cover.photos[i]) continue;
     const hole = cover.holes[i];
     if (p.x >= hole.x && p.x <= hole.x + hole.w && p.y >= hole.y && p.y <= hole.y + hole.h) return i;
   }
   return null;
+}
+function hitPhoto(p) {
+  const i = hitHole(p);
+  return i != null && cover.photos[i] ? i : null;
 }
 function bindCoverDrag(canvas) {
   let drag = null;
@@ -2170,13 +2173,17 @@ function bindCoverDrag(canvas) {
     if (ti != null) {
       const place = cover.textPlace[ti];
       drag = { kind: "text", i: ti, dx: p.x - place.cx, dy: p.y - place.y };
+      if ((cover.textPlace || []).length > 1) selectCoverPart("text", ti);
     } else {
-      const pi = hitPhoto(p);
-      if (pi == null) return;
-      drag = { kind: "photo", i: pi, x: p.x, y: p.y, ox: cover.photoPlace[pi].x, oy: cover.photoPlace[pi].y };
+      const hole = hitHole(p);
+      if (hole == null) return;
+      if (cover.holes.length > 1) {
+        selectCoverPart("photo", hole);
+        after.querySelector(`[data-cover-tab="photo:${hole}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      if (!cover.photos[hole]) return;
+      drag = { kind: "photo", i: hole, x: p.x, y: p.y, ox: cover.photoPlace[hole].x, oy: cover.photoPlace[hole].y };
     }
-    const count = drag.kind === "photo" ? cover.holes.length : (cover.textPlace || []).length;
-    if (count > 1) selectCoverPart(drag.kind, drag.i);
     canvas.setPointerCapture(e.pointerId);
     canvas.style.cursor = "grabbing";
     e.preventDefault();
@@ -2184,7 +2191,8 @@ function bindCoverDrag(canvas) {
   canvas.addEventListener("pointermove", (e) => {
     const p = point(e);
     if (!drag) {
-      canvas.style.cursor = hitText(p) != null || hitPhoto(p) != null ? "grab" : "default";
+      const hole = hitHole(p);
+      canvas.style.cursor = hitText(p) != null || (hole != null && cover.photos[hole]) ? "grab" : hole != null ? "pointer" : "default";
       return;
     }
     if (drag.kind === "text") {
@@ -2216,26 +2224,36 @@ function refreshCoverImage() {
     composedFront().then((made) => { if (made && sendCard) sendCard.front = made.url; }).catch(() => {});
   }, 180);
 }
+function assignCoverPhoto(i, img) {
+  const prev = cover.photos[i];
+  if (prev && String(prev.src).startsWith("blob:")) URL.revokeObjectURL(prev.src);
+  cover.photos[i] = img;
+  cover.photoPlace[i] = { scale: 1, x: 0, y: 0 };
+  form.keepEmptyPhotos = false;
+}
 function readCoverPhoto(input) {
-  const file = input.files && input.files[0];
+  const start = Number(input.dataset.coverFile);
+  const files = [...(input.files || [])].filter((file) => file.type.startsWith("image/") && file.size <= 12 * 1024 * 1024);
   input.value = "";
-  const i = Number(input.dataset.coverFile);
-  if (!file) return;
-  if (!file.type.startsWith("image/") || file.size > 12 * 1024 * 1024) return;
-  const url = URL.createObjectURL(file);
-  const img = new Image();
-  img.onload = () => {
-    const prev = cover.photos[i];
-    if (prev && prev.src.startsWith("blob:")) URL.revokeObjectURL(prev.src);
-    cover.photos[i] = img;
-    cover.photoPlace[i] = { scale: 1, x: 0, y: 0 };
-    form.keepEmptyPhotos = false;
+  const total = cover.holes.length;
+  if (!files.length || !total || !cover.holes[start]) return;
+  const chosen = files.slice(0, total);
+  let pending = chosen.length;
+  const finish = () => {
+    pending -= 1;
+    if (pending > 0) return;
     syncCoverFields();
     paintCover();
     refreshCoverImage();
   };
-  img.onerror = () => URL.revokeObjectURL(url);
-  img.src = url;
+  chosen.forEach((file, n) => {
+    const i = (start + n) % total;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { assignCoverPhoto(i, img); finish(); };
+    img.onerror = () => { URL.revokeObjectURL(url); finish(); };
+    img.src = url;
+  });
 }
 async function composedFront() {
   if (cover.pending) await cover.pending.catch(() => {});
