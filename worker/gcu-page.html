@@ -1186,9 +1186,9 @@ function renderCustom(style, message, signature) {
   return c;
 }
 
-// Print-size text is tiny on a phone, so the digital inside scales the whole message up to fill
-// most of the page (at most 2x), keeping its font, colour, alignment and relative position.
-const ENLARGE_FILL = 0.8, ENLARGE_MAX = 2;
+// Print-size text is small on a phone, so the digital inside grows a little. A normal greeting
+// stays a greeting: at most 1.4× the printed size, and the longest line stays within about half the card.
+const ENLARGE_FILL = 0.55, ENLARGE_MAX = 1.4;
 function enlargeText(c) {
   const W = c.width, H = c.height;
   const d = c.getContext("2d").getImageData(0, 0, W, H).data;
