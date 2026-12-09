@@ -677,6 +677,12 @@ body.product-mode .gcu-share a + a { margin-left: 20px; }
 .cover-editor textarea { min-height: 52px; text-align: center; font-weight: 700; resize: vertical; }
 .cover-editor .cover-note { margin: 6px 0 0; color: var(--gcu-grey); font-size: 0.82rem; font-weight: 600; }
 .cover-editor .cover-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+.cover-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 14px; }
+.cover-tabs button {
+  border: 1px solid var(--gcu-dark-teal); border-radius: 999px; padding: 8px 14px;
+  background: #fff; color: var(--gcu-dark-teal); font-weight: 800; cursor: pointer;
+}
+.cover-tabs button.is-selected { background: var(--gcu-dark-teal); color: #fff; }
 
 /* ---------- Send form (after the envelope plays) ---------- */
 #after { width: min(680px, 100%); }
@@ -1819,7 +1825,7 @@ const customCover = (info) => /cover photo|cover text/i.test(info?.customize || 
 // Custom-front cards only. The photo and message tools appear after the card is revealed.
 const cover = {
   layout: null, art: null, holes: [], photos: [], photoPlace: [], textPlace: null, textBounds: [],
-  ready: false, pending: null, url: "", blob: null, refreshTimer: 0,
+  ready: false, pending: null, url: "", blob: null, refreshTimer: 0, tab: 0,
 };
 function findHoles(img) {
   const w = img.naturalWidth, h = img.naturalHeight;
@@ -1946,11 +1952,37 @@ function showLiveCover() {
   bindCoverDrag(canvas);
 }
 const coverFontNames = () => ["Poster", ...Object.keys(FONTS)];
-function coverEditorHtml() {
-  const manyPhotos = cover.holes.length > 1;
-  const manyTexts = (cover.textPlace || []).length > 1;
-  const photos = cover.holes.map((_, i) => `<div class="cover-item">
-      <span class="cover-label">${manyPhotos ? `Photo ${i + 1}` : "Your photo"}</span>
+function coverSlots() {
+  return [
+    ...cover.holes.map((_, i) => ({ kind: "photo", i })),
+    ...(cover.textPlace || []).map((_, i) => ({ kind: "text", i })),
+  ];
+}
+function coverTabMode() {
+  return cover.holes.length > 1 || (cover.textPlace || []).length > 1;
+}
+function coverTabLabel(slot) {
+  if (slot.kind === "photo") return cover.holes.length > 1 ? `Photo ${slot.i + 1}` : "Photo";
+  return (cover.textPlace || []).length > 1 ? `Message ${slot.i + 1}` : "Message";
+}
+function selectCoverTab(index) {
+  const slots = coverSlots();
+  if (!slots.length) return;
+  cover.tab = Math.max(0, Math.min(slots.length - 1, index));
+  const root = after.querySelector(".cover-editor");
+  if (!root) return;
+  root.querySelectorAll("[data-cover-tab]").forEach((btn) => {
+    const on = Number(btn.dataset.coverTab) === cover.tab;
+    btn.classList.toggle("is-selected", on);
+    btn.setAttribute("aria-selected", String(on));
+  });
+  root.querySelectorAll("[data-cover-pane]").forEach((pane) => {
+    pane.hidden = Number(pane.dataset.coverPane) !== cover.tab;
+  });
+}
+function photoFields(i, showLabel) {
+  return `<div class="cover-item">
+      ${showLabel ? `<span class="cover-label">${cover.holes.length > 1 ? `Photo ${i + 1}` : "Your photo"}</span>` : ""}
       <button type="button" class="cover-add" data-cover-pick="${i}"><img class="cover-thumb" alt="" hidden><span class="cover-add-label">Add a photo</span></button>
       <input class="cover-file" data-cover-file="${i}" type="file" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
       <div class="cover-tools" data-cover-photo-tools="${i}" hidden>
@@ -1960,9 +1992,13 @@ function coverEditorHtml() {
         </span>
       </div>
       <div class="cover-links"><button type="button" class="link-btn" data-cover-clear="${i}" hidden>Remove photo</button></div>
-    </div>`).join("");
-  const texts = (cover.textPlace || []).map((place, i) => `<div class="cover-item">
-      <label><span class="cover-label">${manyTexts ? `Cover message ${i + 1}` : "Cover message"}</span>
+    </div>`;
+}
+function textFields(i, showLabel) {
+  const place = cover.textPlace[i];
+  const many = (cover.textPlace || []).length > 1;
+  return `<div class="cover-item">
+      <label>${showLabel ? `<span class="cover-label">${many ? `Cover message ${i + 1}` : "Cover message"}</span>` : ""}
         <textarea class="cover-text" data-cover-text="${i}" rows="2" maxlength="120"></textarea>
       </label>
       <div class="cover-tools">
@@ -1978,12 +2014,25 @@ function coverEditorHtml() {
         </span>
       </div>
       <div class="cover-links"><button type="button" class="link-btn" data-cover-reset="${i}" hidden>Use the original wording</button></div>
-    </div>`).join("");
-  if (!photos && !texts) return "";
+    </div>`;
+}
+function coverEditorHtml() {
+  const slots = coverSlots();
+  if (!slots.length) return "";
+  const tabs = coverTabMode();
+  const selected = Math.max(0, Math.min(slots.length - 1, cover.tab || 0));
+  const panes = slots.map((slot, n) => {
+    const body = slot.kind === "photo" ? photoFields(slot.i, !tabs) : textFields(slot.i, !tabs);
+    return tabs ? `<div class="cover-pane" data-cover-pane="${n}" role="tabpanel"${n === selected ? "" : " hidden"}>${body}</div>` : body;
+  }).join("");
+  const tabBar = tabs ? `<div class="cover-tabs" role="tablist" aria-label="Cover parts">${slots.map((slot, n) => {
+    const on = n === selected;
+    return `<button type="button" role="tab" data-cover-tab="${n}" aria-selected="${on}"${on ? ' class="is-selected"' : ""}>${esc(coverTabLabel(slot))}</button>`;
+  }).join("")}</div>` : "";
   return `<section class="send-panel cover-editor" aria-labelledby="coverEditTitle">
       <h2 id="coverEditTitle">Personalize the cover</h2>
       <p class="send-sub">Drag a photo or the words on the cover above.</p>
-      ${photos}${texts}
+      ${tabBar}${panes}
     </section>`;
 }
 function syncCoverFields() {
@@ -2066,6 +2115,10 @@ function bindCoverDrag(canvas) {
       const pi = hitPhoto(p);
       if (pi == null) return;
       drag = { kind: "photo", i: pi, x: p.x, y: p.y, ox: cover.photoPlace[pi].x, oy: cover.photoPlace[pi].y };
+    }
+    if (coverTabMode()) {
+      const n = coverSlots().findIndex((slot) => slot.kind === drag.kind && slot.i === drag.i);
+      if (n >= 0) selectCoverTab(n);
     }
     canvas.setPointerCapture(e.pointerId);
     canvas.style.cursor = "grabbing";
@@ -2595,6 +2648,8 @@ function showSendForm() {
   $("#msgText").value = edit.message;
   $("#msgSig").value = edit.signature;
   after.onclick = (e) => {
+    const tab = e.target.closest("[data-cover-tab]");
+    if (tab) { selectCoverTab(Number(tab.dataset.coverTab)); return; }
     const pick = e.target.closest("[data-cover-pick]");
     if (pick) { e.preventDefault(); after.querySelector(`[data-cover-file="${pick.dataset.coverPick}"]`)?.click(); return; }
     const clear = e.target.closest("[data-cover-clear]");
