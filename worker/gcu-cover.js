@@ -56,8 +56,10 @@ const num = (value) => {
   return Number.isFinite(n) && n >= 0 && n < 20000 ? n : null
 }
 
-// Text boxes are in the editor's preview pixels. A transparency entry means
-// the card has a photo window; the browser finds that window in the PNG.
+// Text boxes are in the editor's preview pixels. A transparency entry is a photo
+// area, stored in the full-size editor pixels (about the PNG size). The browser
+// finds closed openings in the PNG, and keeps an opening that runs off the edge
+// when one of these boxes sits inside it.
 export const coverLayoutFrom = (page, payload) => {
   if (!page) return null
   const edata = payload?.edata && typeof payload.edata === 'object' ? payload.edata : {}

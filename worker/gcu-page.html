@@ -1887,23 +1887,33 @@ const cover = {
   layout: null, art: null, holes: [], photos: [], photoPlace: [], textPlace: null, textBounds: [],
   ready: false, pending: null, url: "", blob: null, refreshTimer: 0, photoTab: 0, textTab: 0,
 };
-function findHoles(img) {
+function findHoles(img, windows) {
   const w = img.naturalWidth, h = img.naturalHeight;
   const canvas = document.createElement("canvas");
   canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   ctx.drawImage(img, 0, 0);
-  const data = ctx.getImageData(0, 0, w, h).data;
-  const seen = new Uint8Array(w * h);
-  const holes = [];
+  return holesFromPixels(ctx.getImageData(0, 0, w, h).data, w, h, windows);
+}
+// Closed transparent openings are photo spots. An opening that runs off the
+// edge of the art is kept only when a Greeting Card Universe photo box sits in
+// it, so a full-bleed panel counts and the empty margin around a card does not.
+function holesFromPixels(data, w, h, windows) {
   const minCount = w * h * 0.008;
+  const seen = new Uint8Array(w * h);
+  const ids = new Uint16Array(w * h);
+  const regions = [null];
+  let nextId = 1;
+  const clear = (i) => data[i * 4 + 3] < 16;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const start = y * w + x;
-      if (seen[start] || data[start * 4 + 3] >= 16) continue;
+      if (seen[start] || !clear(start)) continue;
+      const id = nextId < 65535 ? nextId++ : 0;
       let minX = x, maxX = x, minY = y, maxY = y, count = 0, edge = false;
       const stack = [start];
       seen[start] = 1;
+      if (id) ids[start] = id;
       while (stack.length) {
         const p = stack.pop();
         const px = p % w, py = (p / w) | 0;
@@ -1913,15 +1923,66 @@ function findHoles(img) {
         if (py < minY) minY = py;
         if (py > maxY) maxY = py;
         count++;
-        const near = [p - 1, p + 1, p - w, p + w];
-        for (const n of near) {
-          if (n < 0 || n >= w * h || seen[n] || data[n * 4 + 3] >= 16) continue;
+        for (const n of [p - 1, p + 1, p - w, p + w]) {
+          if (n < 0 || n >= w * h || seen[n] || !clear(n)) continue;
           seen[n] = 1;
+          if (id) ids[n] = id;
           stack.push(n);
         }
       }
-      if (!edge && count >= minCount) holes.push({ x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 });
+      if (id) regions[id] = { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, count, edge };
     }
+  }
+  const holes = [];
+  const used = new Set();
+  for (let id = 1; id < regions.length; id++) {
+    const region = regions[id];
+    if (!region.edge && region.count >= minCount) {
+      holes.push({ x: region.x, y: region.y, w: region.w, h: region.h });
+      used.add(id);
+    }
+  }
+  const overlaps = (a, b) => {
+    const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+    const right = Math.min(a.x + a.w, b.x + b.w), bottom = Math.min(a.y + a.h, b.y + b.h);
+    return right > x && bottom > y && (right - x) * (bottom - y) > 0.5 * Math.min(a.w * a.h, b.w * b.h);
+  };
+  for (const box of (Array.isArray(windows) ? windows : []).slice(0, 6)) {
+    const left = Number(box.left), top = Number(box.top), bw = Number(box.width), bh = Number(box.height);
+    if (![left, top, bw, bh].every((n) => Number.isFinite(n) && n >= 0) || !bw || !bh) continue;
+    const x0 = Math.max(0, Math.floor(left)), y0 = Math.max(0, Math.floor(top));
+    const x1 = Math.min(w, Math.ceil(left + bw)), y1 = Math.min(h, Math.ceil(top + bh));
+    if (x1 <= x0 || y1 <= y0) continue;
+    const scores = new Map();
+    let samples = 0, clearSamples = 0;
+    const step = Math.max(1, Math.floor(Math.max(x1 - x0, y1 - y0) / 40));
+    for (let y = y0; y < y1; y += step) {
+      for (let x = x0; x < x1; x += step) {
+        samples++;
+        const i = y * w + x;
+        if (clear(i)) clearSamples++;
+        const id = ids[i];
+        if (id) scores.set(id, (scores.get(id) || 0) + 1);
+      }
+    }
+    let best = 0, bestN = 0;
+    for (const [id, n] of scores) if (n > bestN) { best = id; bestN = n; }
+    if (!best || used.has(best) || bestN < samples * 0.5) continue;
+    const region = regions[best];
+    if (!region.edge || region.count < Math.min(minCount, 2000)) continue;
+    const fill = region.count / (region.w * region.h);
+    const swallows = holes.some((hole) => {
+      const cx = hole.x + hole.w / 2, cy = hole.y + hole.h / 2;
+      return cx >= region.x && cx < region.x + region.w && cy >= region.y && cy < region.y + region.h;
+    });
+    const spot = fill >= 0.55 && !swallows
+      ? { x: region.x, y: region.y, w: region.w, h: region.h }
+      : clearSamples >= samples * 0.7
+        ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+        : null;
+    if (!spot || holes.some((hole) => overlaps(hole, spot))) continue;
+    holes.push(spot);
+    used.add(best);
   }
   holes.sort((a, b) => a.y - b.y || a.x - b.x);
   return holes.slice(0, 6);
@@ -2146,7 +2207,7 @@ async function ensureCover() {
       if (!res.ok) return;
       const layout = await res.json();
       const art = await loadImage(`${API_ORIGIN}${layout.art}`, true);
-      const holes = layout.photo ? orderHoles(findHoles(art), layout.windows) : [];
+      const holes = layout.photo ? orderHoles(findHoles(art, layout.windows), layout.windows) : [];
       const texts = (Array.isArray(layout.texts) ? layout.texts : []).slice(0, 6);
       if (!holes.length && !texts.length) return;
       cover.layout = { ...layout, texts };
