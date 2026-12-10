@@ -96,6 +96,35 @@ test('cover text ink is the opaque part of Greeting Card Universe’s text image
   assert.deepEqual({ x: ink.x, y: ink.y, w: ink.w, h: ink.h, width: ink.width, height: ink.height }, {
     x: 2, y: 1, w: 4, h: 3, width: 10, height: 8,
   })
+  assert.equal(ink.color, '#1e1e1e')
+})
+
+const indexedPng = (width, height, paint) => {
+  const raw = Buffer.alloc(height * (width + 1))
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) raw[y * (width + 1) + 1 + x] = paint(x, y)
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 3
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('PLTE', Buffer.from([255, 255, 255, 255, 102, 102])),
+    chunk('tRNS', Buffer.from([0, 255])),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+test('a colored script image keeps its ink, color, and one joined stroke', async () => {
+  const png = indexedPng(24, 16, (x, y) => (x >= 2 && x < 20 && y >= 3 && y < 8 ? 1 : 0))
+  const ink = await pngInkBox(png)
+  assert.equal(ink.color, '#ff6666')
+  assert.equal(ink.parts, 1)
+  assert.deepEqual({ x: ink.x, y: ink.y, w: ink.w, h: ink.h }, { x: 2, y: 3, w: 18, h: 5 })
 })
 
 test('an open photo panel counts when GCU marks it, and a closed window still counts', () => {

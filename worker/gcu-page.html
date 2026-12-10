@@ -2010,9 +2010,12 @@ function orderHoles(holes, windows) {
 const coverFontCss = (name, px) => name === "Poster" || !FONTS[name]
   ? `${px}px Anton, Impact, "Arial Narrow", sans-serif`
   : fontCss(name, px);
+const coverFontOf = (box) => (box?.font && FONTS[box.font] ? box.font : "Poster");
+const coverColorOf = (box) => (/^#[0-9a-f]{6}$/i.test(box?.color || "") ? box.color.toLowerCase() : "#1a120c");
+const coverTracking = (font, size) => (font === "Poster" ? Math.max(0, Math.round(size * 0.02)) : 0);
 function coverTextInk(ctx, line, font, size) {
   ctx.font = coverFontCss(font, size);
-  if ("letterSpacing" in ctx) ctx.letterSpacing = `${Math.max(0, Math.round(size * 0.02))}px`;
+  if ("letterSpacing" in ctx) ctx.letterSpacing = `${coverTracking(font, size)}px`;
   const measured = ctx.measureText(line);
   const ascent = measured.actualBoundingBoxAscent || size * 0.72;
   const descent = measured.actualBoundingBoxDescent || 0;
@@ -2052,17 +2055,41 @@ function textDefaults(i) {
   const w = box.width * sx;
   const h = box.height * sy;
   const ink = box.ink && box.ink.h > 0 ? box.ink : { x: 0, y: 0, w: box.width, h: box.height };
-  const size = fitCoverText(box.text, "Poster", w, ink.h * sy);
-  return { text: box.text, font: "Poster", color: "#1a120c", size, cx: box.left * sx + w / 2, y: box.top * sy + (ink.y || 0) * sy };
+  const font = coverFontOf(box);
+  const size = fitCoverText(box.text, font, w, ink.h * sy);
+  return {
+    text: box.text, font, color: coverColorOf(box), size, baseSize: size,
+    cx: box.left * sx + w / 2, y: box.top * sy + (ink.y || 0) * sy,
+  };
 }
-function drawCoverText(ctx, place) {
+function coverLineOriginal(place, i) {
+  const box = cover.layout?.texts?.[i];
+  const sheet = cover.sheets?.[i];
+  if (!sheet || !box || place.text !== box.text) return false;
+  if (place.font !== coverFontOf(box)) return false;
+  if (String(place.color || "").toLowerCase() !== coverColorOf(box)) return false;
+  return place.size === place.baseSize;
+}
+function drawCoverText(ctx, place, i) {
+  if (coverLineOriginal(place, i)) {
+    const box = cover.layout.texts[i];
+    const sx = cover.art.naturalWidth / cover.layout.preview.w;
+    const sy = cover.art.naturalHeight / cover.layout.preview.h;
+    const x = box.left * sx;
+    const y = box.top * sy;
+    const w = box.width * sx;
+    const h = box.height * sy;
+    ctx.drawImage(cover.sheets[i], x, y, w, h);
+    const ink = box.ink && box.ink.w > 0 ? box.ink : { x: 0, y: 0, w: box.width, h: box.height };
+    return { x: x + ink.x * sx, y: y + ink.y * sy, w: ink.w * sx, h: ink.h * sy };
+  }
   const lines = String(place.text || "").split("\n").map((line) => line.trim()).filter(Boolean);
   if (!lines.length) return null;
   ctx.font = coverFontCss(place.font, place.size);
   ctx.fillStyle = /^#[0-9a-f]{6}$/i.test(place.color || "") ? place.color : "#1a120c";
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  if ("letterSpacing" in ctx) ctx.letterSpacing = `${Math.max(0, Math.round(place.size * 0.02))}px`;
+  if ("letterSpacing" in ctx) ctx.letterSpacing = `${coverTracking(place.font, place.size)}px`;
   const width = Math.max(...lines.map((line) => ctx.measureText(line).width));
   let y = place.y;
   for (const line of lines) { ctx.fillText(line, place.cx, y); y += place.size * 1.15; }
@@ -2119,7 +2146,7 @@ function paintCover(target) {
       ctx.restore();
     });
     ctx.drawImage(cover.art, 0, 0);
-    (cover.textPlace || []).forEach((place) => cover.textBounds.push(drawCoverText(ctx, place)));
+    (cover.textPlace || []).forEach((place, i) => cover.textBounds.push(drawCoverText(ctx, place, i)));
   }
 }
 function showLiveCover() {
@@ -2252,7 +2279,15 @@ async function ensureCover() {
       cover.holes = holes;
       cover.photos = holes.map(() => null);
       cover.photoPlace = holes.map(() => ({ scale: 1, x: 0, y: 0 }));
-      await document.fonts.load("400 120px Anton").catch(() => {});
+      await Promise.all([
+        document.fonts.load("400 120px Anton").catch(() => {}),
+        ...texts.filter((box) => FONTS[box.font]).map((box) => document.fonts.load(fontCss(box.font, 120)).catch(() => {})),
+      ]);
+      cover.sheets = await Promise.all(texts.map((box) => (
+        typeof box.image === "string" && box.image.startsWith("data:image/")
+          ? loadImage(box.image).catch(() => null)
+          : null
+      )));
       cover.textPlace = texts.map((_, i) => textDefaults(i));
       cover.ready = true;
     })().catch(() => { cover.ready = false; });
@@ -2623,17 +2658,29 @@ async function applyCoverDraft(draft) {
     const current = cover.textPlace[i];
     if (!current || !place) return;
     if (typeof place.text === "string") current.text = place.text.slice(0, 120);
-    if (typeof place.font === "string" && coverFontNames().includes(place.font)) {
-      current.font = place.font;
-      fonts.add(place.font);
+    // An earlier visit stored Poster in near-black at the old size. That was our
+    // stand-in, so keep the Greeting Card Universe lettering unless they picked their own.
+    const oldLook = (!place.font || place.font === "Poster") && String(place.color || "#1a120c").toLowerCase() === "#1a120c";
+    if (!oldLook) {
+      if (typeof place.font === "string" && coverFontNames().includes(place.font)) {
+        current.font = place.font;
+        fonts.add(place.font);
+      }
+      if (/^#[0-9a-f]{6}$/i.test(place.color || "")) current.color = place.color;
+      if (Number.isFinite(place.size)) {
+        const next = Math.min(720, Math.max(14, Math.round(place.size)));
+        if (next >= current.size * 0.6) current.size = next;
+      }
+      if (Number.isFinite(place.cx)) current.cx = place.cx;
+      if (Number.isFinite(place.y)) current.y = place.y;
+    } else if (current.text !== cover.layout.texts[i].text) {
+      const box = cover.layout.texts[i];
+      const sx = cover.art.naturalWidth / cover.layout.preview.w;
+      const sy = cover.art.naturalHeight / cover.layout.preview.h;
+      const ink = box.ink && box.ink.h > 0 ? box.ink : { h: box.height };
+      current.size = fitCoverText(current.text, current.font, box.width * sx, ink.h * sy);
+      current.baseSize = current.size;
     }
-    if (/^#[0-9a-f]{6}$/i.test(place.color || "")) current.color = place.color;
-    if (Number.isFinite(place.size)) {
-      const next = Math.min(720, Math.max(14, Math.round(place.size)));
-      if (next >= current.size * 0.6) current.size = next;
-    }
-    if (Number.isFinite(place.cx)) current.cx = place.cx;
-    if (Number.isFinite(place.y)) current.y = place.y;
   });
   (saved.photoPlace || []).forEach((place, i) => {
     if (!cover.photoPlace[i] || !place) return;

@@ -180,9 +180,12 @@ const paeth = (a, b, c) => {
   return c
 }
 
+const hexByte = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')
+
 // Greeting Card Universe draws the cover line as a PNG stretched into the text
 // box. The glyphs are often only part of that image. This is their ink, in
-// image pixels, so the page can match that size.
+// image pixels, plus the ink color and how many separate strokes it is, so the
+// page can match that size, color, and a script face when the letters join.
 export const pngInkBox = async (bytes) => {
   const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)
   if (buf.length < 8 || buf[0] !== 0x89) return null
@@ -193,9 +196,11 @@ export const pngInkBox = async (bytes) => {
   let color = 0
   let interlace = 0
   let trns = null
+  let palette = null
   const idat = []
-  while (offset + 8 <= buf.length) {
+  while (offset + 12 <= buf.length) {
     const len = u32(buf, offset)
+    if (offset + 12 + len > buf.length) break
     const type = String.fromCharCode(buf[offset + 4], buf[offset + 5], buf[offset + 6], buf[offset + 7])
     const data = buf.subarray(offset + 8, offset + 8 + len)
     if (type === 'IHDR' && data.length >= 13) {
@@ -204,13 +209,15 @@ export const pngInkBox = async (bytes) => {
       bit = data[8]
       color = data[9]
       interlace = data[12]
-    } else if (type === 'tRNS' && color === 0 && data.length >= 2) trns = (data[0] << 8) | data[1]
+    } else if (type === 'PLTE') palette = data
+    else if (type === 'tRNS') trns = data
     else if (type === 'IDAT') idat.push(data)
     else if (type === 'IEND') break
     offset += 12 + len
   }
-  if (!width || !height || bit !== 8 || interlace || (color !== 0 && color !== 4) || width * height > 2000000) return null
-  const channels = color === 4 ? 2 : 1
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[color]
+  if (!width || !height || bit !== 8 || interlace || !channels || width * height > 2000000) return null
+  if (color === 3 && (!palette || palette.length < 3)) return null
   let raw
   try {
     raw = await inflateZlib(concatBytes(idat))
@@ -237,25 +244,127 @@ export const pngInkBox = async (bytes) => {
       else row[i] = v
     }
   }
+  const grayClear = color === 0 && trns && trns.length >= 2 ? trns[1] : null
+  const rgbClear = color === 2 && trns && trns.length >= 6 ? [trns[1], trns[3], trns[5]] : null
+  const sample = (x, y) => {
+    const i = (y * width + x) * channels
+    if (color === 0) {
+      const gray = rows[i]
+      return { clear: grayClear != null && gray === grayClear, r: gray, g: gray, b: gray }
+    }
+    if (color === 2) {
+      const r = rows[i]
+      const g = rows[i + 1]
+      const b = rows[i + 2]
+      return { clear: !!rgbClear && r === rgbClear[0] && g === rgbClear[1] && b === rgbClear[2], r, g, b }
+    }
+    if (color === 3) {
+      const idx = rows[i]
+      const alpha = trns && idx < trns.length ? trns[idx] : 255
+      const p = idx * 3
+      if (p + 2 >= palette.length) return { clear: true, r: 0, g: 0, b: 0 }
+      return { clear: alpha < 16, r: palette[p], g: palette[p + 1], b: palette[p + 2] }
+    }
+    if (color === 4) {
+      const gray = rows[i]
+      return { clear: rows[i + 1] < 16, r: gray, g: gray, b: gray }
+    }
+    return { clear: rows[i + 3] < 16, r: rows[i], g: rows[i + 1], b: rows[i + 2] }
+  }
+  const inkAt = new Uint8Array(width * height)
   let minX = width
   let minY = height
   let maxX = -1
   let maxY = -1
+  const bins = new Map()
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * channels
-      const gray = rows[i]
-      const alpha = channels === 2 ? rows[i + 1] : 255
-      const clear = channels === 2 ? alpha < 16 : trns != null && gray === trns
-      if (clear) continue
+      const px = sample(x, y)
+      if (px.clear) continue
+      const at = y * width + x
+      inkAt[at] = 1
       if (x < minX) minX = x
       if (x > maxX) maxX = x
       if (y < minY) minY = y
       if (y > maxY) maxY = y
+      const key = ((px.r >> 3) << 10) | ((px.g >> 3) << 5) | (px.b >> 3)
+      const bin = bins.get(key) || { n: 0, r: 0, g: 0, b: 0 }
+      bin.n += 1
+      bin.r += px.r
+      bin.g += px.g
+      bin.b += px.b
+      bins.set(key, bin)
     }
   }
   if (maxX < 0) return null
-  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, width, height }
+  const chroma = (bin) => {
+    const r = bin.r / bin.n
+    const g = bin.g / bin.n
+    const b = bin.b / bin.n
+    return Math.max(r, g, b) - Math.min(r, g, b)
+  }
+  // A highlight or pale edge can outnumber the letter color. Prefer the fullest
+  // color that is actually tinted, and use the plain fullest color for gray type.
+  let best = null
+  for (const bin of bins.values()) {
+    if (chroma(bin) < 18) continue
+    if (!best || bin.n > best.n) best = bin
+  }
+  if (!best) {
+    for (const bin of bins.values()) if (!best || bin.n > best.n) best = bin
+  }
+  const parent = new Int32Array(width * height)
+  parent.fill(-1)
+  const find = (a) => {
+    let root = a
+    while (parent[root] !== root) root = parent[root]
+    while (parent[a] !== root) {
+      const next = parent[a]
+      parent[a] = root
+      a = next
+    }
+    return root
+  }
+  const unite = (a, b) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[rb] = ra
+  }
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = y * width + x
+      if (!inkAt[at]) continue
+      parent[at] = at
+      for (let dy = -1; dy <= 0; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dy === 0 && dx >= 0) continue
+          const nx = x + dx
+          const ny = y + dy
+          if (nx < 0 || ny < 0 || nx >= width) continue
+          const other = ny * width + nx
+          if (inkAt[other]) unite(at, other)
+        }
+      }
+    }
+  }
+  const sizes = new Map()
+  for (let i = 0; i < inkAt.length; i++) {
+    if (!inkAt[i]) continue
+    const root = find(i)
+    sizes.set(root, (sizes.get(root) || 0) + 1)
+  }
+  let parts = 0
+  for (const n of sizes.values()) if (n >= 8) parts += 1
+  return {
+    x: minX,
+    y: minY,
+    w: maxX - minX + 1,
+    h: maxY - minY + 1,
+    width,
+    height,
+    color: best ? `#${hexByte(best.r / best.n)}${hexByte(best.g / best.n)}${hexByte(best.b / best.n)}` : '',
+    parts,
+  }
 }
 
 const roundBox = (value) => Math.round(value * 100) / 100
@@ -280,13 +389,26 @@ const measureTextInk = async (layout, payload, jar, fetchImpl, headers) => {
       try {
         const res = await gcuOpen(url, jar, fetchImpl, headers)
         if (res.status !== 200) return
-        const ink = await pngInkBox(new Uint8Array(await res.arrayBuffer()))
+        const bytes = new Uint8Array(await res.arrayBuffer())
+        if (bytes.length >= 32 && bytes.length <= 250000 && bytes[0] === 0x89) {
+          let bin = ''
+          for (let i = 0; i < bytes.length; i += 8192) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192))
+          }
+          text.image = `data:image/png;base64,${btoa(bin)}`
+        }
+        const ink = await pngInkBox(bytes)
         if (!ink?.w || !ink?.h) return
         text.ink = {
           x: roundBox((ink.x / ink.width) * text.width),
           y: roundBox((ink.y / ink.height) * text.height),
           w: roundBox((ink.w / ink.width) * text.width),
           h: roundBox((ink.h / ink.height) * text.height),
+        }
+        if (/^#[0-9a-f]{6}$/i.test(ink.color || '')) text.color = ink.color.toLowerCase()
+        const letters = String(text.text || '').replace(/\s/g, '').length
+        if (letters >= 3 && ink.parts > 0 && ink.parts <= Math.max(1, Math.round(letters * 0.5))) {
+          text.font = 'Snell Roundhand'
         }
       } catch {
         // The line still shows. The page sizes it from the box when the ink is missing.
