@@ -2010,13 +2010,50 @@ function orderHoles(holes, windows) {
 const coverFontCss = (name, px) => name === "Poster" || !FONTS[name]
   ? `${px}px Anton, Impact, "Arial Narrow", sans-serif`
   : fontCss(name, px);
+function coverTextInk(ctx, line, font, size) {
+  ctx.font = coverFontCss(font, size);
+  if ("letterSpacing" in ctx) ctx.letterSpacing = `${Math.max(0, Math.round(size * 0.02))}px`;
+  const measured = ctx.measureText(line);
+  const ascent = measured.actualBoundingBoxAscent || size * 0.72;
+  const descent = measured.actualBoundingBoxDescent || 0;
+  return { w: measured.width, h: ascent + descent };
+}
+// Greeting Card Universe already rendered this line at a set size. Match that
+// ink height, and stay inside the box when our font is wider than theirs.
+function fitCoverText(text, font, boxW, targetH) {
+  const lines = String(text || "").split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!lines.length || !(targetH > 0)) return 16;
+  const ctx = document.createElement("canvas").getContext("2d");
+  const block = (size) => {
+    let w = 0, h = 0;
+    for (const line of lines) {
+      const ink = coverTextInk(ctx, line, font, size);
+      w = Math.max(w, ink.w);
+      h += ink.h;
+    }
+    if (lines.length > 1) h += (lines.length - 1) * size * 0.15;
+    return { w, h };
+  };
+  if (block(100).h < 20) return Math.max(14, Math.min(720, Math.round(targetH / 0.72)));
+  let lo = 8, hi = 720, best = 8;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const box = block(mid);
+    if (box.h <= targetH + 1 && box.w <= boxW) { best = mid; lo = mid + 1; }
+    else hi = mid - 1;
+  }
+  if ("letterSpacing" in ctx) ctx.letterSpacing = "0px";
+  return best;
+}
 function textDefaults(i) {
   const box = cover.layout.texts[i];
   const sx = cover.art.naturalWidth / cover.layout.preview.w;
   const sy = cover.art.naturalHeight / cover.layout.preview.h;
   const w = box.width * sx;
   const h = box.height * sy;
-  return { text: box.text, font: "Poster", color: "#1a120c", size: Math.max(16, Math.floor(h * 0.1)), cx: box.left * sx + w / 2, y: box.top * sy + h * 0.015 };
+  const ink = box.ink && box.ink.h > 0 ? box.ink : { x: 0, y: 0, w: box.width, h: box.height };
+  const size = fitCoverText(box.text, "Poster", w, ink.h * sy);
+  return { text: box.text, font: "Poster", color: "#1a120c", size, cx: box.left * sx + w / 2, y: box.top * sy + (ink.y || 0) * sy };
 }
 function drawCoverText(ctx, place) {
   const lines = String(place.text || "").split("\n").map((line) => line.trim()).filter(Boolean);
@@ -2215,8 +2252,8 @@ async function ensureCover() {
       cover.holes = holes;
       cover.photos = holes.map(() => null);
       cover.photoPlace = holes.map(() => ({ scale: 1, x: 0, y: 0 }));
+      await document.fonts.load("400 120px Anton").catch(() => {});
       cover.textPlace = texts.map((_, i) => textDefaults(i));
-      await document.fonts.load("400 80px Anton").catch(() => {});
       cover.ready = true;
     })().catch(() => { cover.ready = false; });
   }
@@ -2591,7 +2628,10 @@ async function applyCoverDraft(draft) {
       fonts.add(place.font);
     }
     if (/^#[0-9a-f]{6}$/i.test(place.color || "")) current.color = place.color;
-    if (Number.isFinite(place.size)) current.size = Math.min(280, Math.max(14, Math.round(place.size)));
+    if (Number.isFinite(place.size)) {
+      const next = Math.min(720, Math.max(14, Math.round(place.size)));
+      if (next >= current.size * 0.6) current.size = next;
+    }
     if (Number.isFinite(place.cx)) current.cx = place.cx;
     if (Number.isFinite(place.y)) current.y = place.y;
   });
@@ -3094,7 +3134,7 @@ function showSendForm() {
     const size = e.target.closest("[data-cover-size]");
     if (size) {
       const place = cover.textPlace[Number(size.dataset.coverSize)];
-      place.size = Math.min(280, Math.max(14, place.size + Number(size.dataset.dir) * 8));
+      place.size = Math.min(720, Math.max(14, place.size + Number(size.dataset.dir) * 8));
       paintCover();
       refreshCoverImage();
       return;

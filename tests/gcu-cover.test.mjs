@@ -1,7 +1,51 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { coverLayoutFrom, parseCoverPage, parseCoverTextList } from '../worker/gcu-cover.js'
+import { deflateSync } from 'node:zlib'
+import { coverLayoutFrom, parseCoverPage, parseCoverTextList, pngInkBox } from '../worker/gcu-cover.js'
+
+const crcTable = new Uint32Array(256)
+for (let n = 0; n < 256; n++) {
+  let c = n
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  crcTable[n] = c
+}
+const crc32 = (bytes) => {
+  let c = 0xffffffff
+  for (const b of bytes) c = crcTable[(c ^ b) & 255] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+const chunk = (type, data) => {
+  const body = Buffer.concat([Buffer.from(type), data])
+  const out = Buffer.alloc(12 + data.length)
+  out.writeUInt32BE(data.length, 0)
+  body.copy(out, 4)
+  out.writeUInt32BE(crc32(body), 8 + data.length)
+  return out
+}
+const grayAlphaPng = (width, height, paint) => {
+  const stride = width * 2
+  const raw = Buffer.alloc(height * (stride + 1))
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [gray, alpha] = paint(x, y)
+      const o = y * (stride + 1) + 1 + x * 2
+      raw[o] = gray
+      raw[o + 1] = alpha
+    }
+  }
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8
+  ihdr[9] = 4
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
 
 const pageHtml = readFileSync(new URL('../worker/gcu-page.html', import.meta.url), 'utf8')
 const holesFromPixels = new Function(
@@ -44,6 +88,14 @@ test('custom cover layout keeps GCU’s default wording and photo flag', () => {
   assert.equal(layout.texts[0].text, 'LITTLE ROSE OF TEXAS')
   assert.equal(layout.texts[0].top, 458)
   assert.equal(parseCoverPage('<img id="cover_img" src="https://example.com/a.png">'), null)
+})
+
+test('cover text ink is the opaque part of Greeting Card Universe’s text image', async () => {
+  const png = grayAlphaPng(10, 8, (x, y) => (x >= 2 && x < 6 && y >= 1 && y < 4 ? [30, 255] : [0, 0]))
+  const ink = await pngInkBox(png)
+  assert.deepEqual({ x: ink.x, y: ink.y, w: ink.w, h: ink.h, width: ink.width, height: ink.height }, {
+    x: 2, y: 1, w: 4, h: 3, width: 10, height: 8,
+  })
 })
 
 test('an open photo panel counts when GCU marks it, and a closed window still counts', () => {

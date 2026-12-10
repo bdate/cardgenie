@@ -488,7 +488,7 @@ const readJpeg = (value) => {
 }
 
 const loadCover = async (env, pid) => {
-  const key = `gcu-cover:2:${pid}`
+  const key = `gcu-cover:3:${pid}`
   try {
     const cached = env.CARD_STORE ? await env.CARD_STORE.get(key, 'json') : null
     if (cached?.art && cached.preview) return cached
