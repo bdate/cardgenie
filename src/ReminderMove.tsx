@@ -39,7 +39,7 @@ export default function ReminderMove() {
           <h1 id="welcome-heading">Bring your dates <span className="welcome-move-title-rest">with you.</span></h1>
           <p className="welcome-lede">
             Birthday Reminders is moving to Card Genie. Join, then upload the reminder file you saved.
-            <span className="welcome-reminder-next">The file ends in .bds. 25 email reminders are free.</span>
+            <span className="welcome-reminder-next">The file ends in .bds.</span>
           </p>
           <div className="welcome-hero-actions">
             <a className="welcome-primary welcome-start" href={joinHref}>Join Card Genie <span aria-hidden="true">→</span></a>
@@ -65,7 +65,7 @@ export default function ReminderMove() {
           <p><strong>{preview.dates} {preview.dates === 1 ? 'date' : 'dates'} ready.</strong> {fileName}</p>
           {preview.names.length > 0 && <p>{preview.names.join(', ')}{preview.dates > preview.names.length ? ', and more.' : '.'}</p>}
           {preview.setAside > 0 && <p>{preview.setAside} {preview.setAside === 1 ? 'row was' : 'rows were'} set aside. {preview.kind === 'sheet' ? 'Those were missing a name or a date.' : 'Those were test entries or one-time notes.'}</p>}
-          <p>Sign in and review this list before it is saved.</p>
+          <p>Join (or sign in) and review this list before it is saved.</p>
         </div>}
       </section>
     </main>
