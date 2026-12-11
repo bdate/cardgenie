@@ -77,17 +77,30 @@ export function shouldShowWelcome(): boolean {
   } catch { return false }
 }
 
+const paidLandingVisit = () => {
+  const query = new URLSearchParams(location.search)
+  return ['gclid', 'gbraid', 'wbraid', 'gad_source'].some(key => query.has(key)) ||
+    /^(cpc|ppc|paidsearch)$/i.test(query.get('utm_medium') || '')
+}
+
 export function assignLanding(): LandingAssignment {
   const existing = readLandingAssignment()
-  if (existing) return existing
+  if (existing) {
+    // Visitors who did not come from an ad start on the create form.
+    if (existing.source === 'other' && existing.variant !== 'c') {
+      const next = { ...existing, variant: 'c' as const }
+      try { localStorage.setItem(landingStorageKey, JSON.stringify(next)) } catch { /* In-memory assignment still works. */ }
+      return next
+    }
+    return existing
+  }
   const bytes = crypto.getRandomValues(new Uint8Array(16))
-  const query = new URLSearchParams(location.search)
+  const source = paidLandingVisit() ? 'paid' : 'other'
   const assignment: LandingAssignment = {
     experiment: 'welcome-v3',
-    variant: bytes[0] < 128 ? 'a' : 'c',
+    variant: source === 'paid' && bytes[0] < 128 ? 'a' : 'c',
     visitor: Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join(''),
-    source: ['gclid', 'gbraid', 'wbraid', 'gad_source'].some(key => query.has(key)) ||
-      /^(cpc|ppc|paidsearch)$/i.test(query.get('utm_medium') || '') ? 'paid' : 'other',
+    source,
     assignedAt: Date.now(),
   }
   try { localStorage.setItem(landingStorageKey, JSON.stringify(assignment)) } catch { /* In-memory assignment still works. */ }

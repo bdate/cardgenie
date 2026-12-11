@@ -12,9 +12,11 @@ export const holidaySpecialActive = (now = Date.now()) => Number(now) < HOLIDAY_
 
 export const sendCreditCostForCount = (count, now = Date.now()) => {
   const people = Math.max(0, Math.floor(Number(count) || 0))
-  if (people <= 0) return holidaySpecialActive(now) ? 1 : 3
-  if (holidaySpecialActive(now)) return people
-  if (people === 1) return 3
+  // One card is always 3 credits, including during the holiday, so the 2-credit
+  // phone bonus cannot cover a first send. A longer holiday list is 1 credit a
+  // person once that total is at least 3.
+  if (people <= 1) return 3
+  if (holidaySpecialActive(now)) return Math.max(3, people)
   if (people < HOLIDAY_LIST_MIN) return Math.max(3, 2 * people)
   if (people <= 24) return people * 2
   return people
@@ -22,7 +24,7 @@ export const sendCreditCostForCount = (count, now = Date.now()) => {
 
 export const holidayPriceNote = (now = Date.now()) =>
   holidaySpecialActive(now)
-    ? 'Holiday price through January 1 • 1 credit a person, about 50 cents.'
+    ? 'Through January 1, a group send is 1 credit a person, and a send is never less than 3 credits.'
     : '5 to 24 people are 2 credits each. 25 or more are 1 credit each.'
 
 const cleanName = (value = '') =>

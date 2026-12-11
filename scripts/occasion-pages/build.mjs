@@ -203,7 +203,7 @@ const renderPage = (page) => {
         <h1>${esc(page.h1)}</h1>
         <p class="lede">${esc(page.lede)}</p>
         <a class="cta" href="${makeHref(page)}">${esc(page.cta)}</a>
-        <p class="cta-note">Creating a card is free, and so is your first send.</p>
+        <p class="cta-note">Creating a card is free. Sending one person is 3 credits.</p>
       </section>
 ${renderTypeGroups(page)}
       <h2>${esc(page.galleryHeading)}</h2>
@@ -248,7 +248,7 @@ ${faqs}
 
       <section class="closing">
         <h2>${esc(page.closingHeading)}</h2>
-        <p>A few details are all it takes. Your first card is free.</p>
+        <p>A few details are all it takes. Making the card is free.</p>
         <a class="cta" href="${makeHref(page)}">${esc(page.cta)}</a>
       </section>
 

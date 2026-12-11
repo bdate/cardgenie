@@ -22,8 +22,8 @@ export const STYLE_TAGS = {
 
 const costFaq = {
   q: 'How much does a card cost?',
-  a: 'Creating and previewing a card is free, and so is your first send. For current prices on sending and printed cards, see our FAQ.',
-  aHtml: 'Creating and previewing a card is free, and so is your first send. For current prices on sending and printed cards, see our <a href="/faq/">FAQ</a>.',
+  a: 'Creating and previewing a card is free. Sending one person is 3 credits. For current prices, see our FAQ.',
+  aHtml: 'Creating and previewing a card is free. Sending one person is 3 credits. For current prices, see our <a href="/faq/">FAQ</a>.',
 }
 const editFaq = {
   q: 'Can I change the message or the picture?',
@@ -41,7 +41,7 @@ export const occasions = [
     occasion: 'Birthday',
     title: 'Personalized Birthday Cards | AI Birthday Card Maker | Card Genie',
     description:
-      'Make a personalized birthday card with custom artwork of the people and things they love, plus a message written just for them. The first card is free. Send by email or text, or mail a printed card.',
+      'Make a personalized birthday card with custom artwork of the people and things they love, plus a message written just for them. Making the card is free. Send by email or text, or mail a printed card.',
     h1: 'Personalized birthday cards, made just for them',
     lede: 'Tell Card Genie a few things about the birthday person — what they love, a favorite memory, how they look — and get a one-of-a-kind card with custom artwork and a heartfelt message in minutes. Send it by email or text, or have it printed on cardstock and mailed.',
     cta: 'Make a birthday card',
@@ -383,7 +383,7 @@ export const occasions = [
     occasion: 'Retirement',
     title: 'Personalized Retirement Cards | Custom Retirement Card | Card Genie',
     description:
-      'Create a personalized retirement card with custom artwork of their next adventure and a message celebrating their career. The first card is free. Send by email or text, or mail a printed card.',
+      'Create a personalized retirement card with custom artwork of their next adventure and a message celebrating their career. Making the card is free. Send by email or text, or mail a printed card.',
     h1: 'Personalized retirement cards for their next chapter',
     lede: 'Golf every Tuesday, the RV trip, the grandkids, finally finishing that novel — tell Card Genie what’s next for them, and get a retirement card with custom artwork and a message that honors their career and cheers on what comes next.',
     cta: 'Make a retirement card',
@@ -473,7 +473,7 @@ export const occasions = [
     occasion: 'Christmas',
     title: 'Personalized Christmas Cards | Custom Christmas Card | Card Genie',
     description:
-      'Make a personalized Christmas card with custom artwork of your family and traditions, plus a message written just for each person. The first card is free. Send by email or text, or mail a printed card.',
+      'Make a personalized Christmas card with custom artwork of your family and traditions, plus a message written just for each person. Making the card is free. Send by email or text, or mail a printed card.',
     h1: 'Personalized Christmas cards with your family’s magic',
     lede: 'Your family in matching pajamas, the dog in a Santa hat, the cabin you visit every year — tell Card Genie about your traditions, and get Christmas cards with custom artwork and a warm holiday message. Send them instantly or have them printed and mailed.',
     cta: 'Make a Christmas card',

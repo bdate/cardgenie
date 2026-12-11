@@ -51,7 +51,9 @@ test('assignment persists, separates paid traffic, rejects expired or malformed 
   locationAt('/'); assert.deepEqual(client.assignLanding(), first)
   localStorage.setItem(client.landingStorageKey, JSON.stringify({ ...first, assignedAt: Date.now() - 31 * 864e5 }))
   assert.equal(client.readLandingAssignment(), null)
-  const next = client.assignLanding(); assert.equal(next.source, 'other'); assert.notEqual(first.visitor, next.visitor)
+  const next = client.assignLanding(); assert.equal(next.source, 'other'); assert.equal(next.variant, 'c'); assert.notEqual(first.visitor, next.visitor)
+  localStorage.setItem(client.landingStorageKey, JSON.stringify({ ...next, variant: 'a' }))
+  assert.equal(client.assignLanding().variant, 'c')
   localStorage.setItem(client.landingStorageKey, JSON.stringify({ ...next, visitor: 'user@example.com' }))
   assert.equal(client.readLandingAssignment(), null)
   localStorage.clear(); locationAt('/?gad_source=1&gad_campaignid=24392343745')
@@ -153,6 +155,7 @@ test('v3 assigns only A or C, keeps the choice, and previews C without enrolling
   const seen = new Set()
   for (let i = 0; i < 200; i++) { localStorage.clear(); locationAt('/?gclid=ad'); seen.add(client.assignLanding().variant) }
   assert.deepEqual([...seen].sort(), ['a', 'c'])
+  for (let i = 0; i < 40; i++) { localStorage.clear(); locationAt('/'); assert.equal(client.assignLanding().variant, 'c') }
   localStorage.clear(); locationAt('/?welcome=c')
   assert.equal(client.shouldShowWelcome(), true)
   assert.equal(client.readLandingAssignment(), null)

@@ -1,4 +1,5 @@
-const starterCredits = 2
+// A new web account gets the phone bonus only. Two credits is below the 3-credit cost of one send.
+const starterCredits = 0
 export const TEST_LOGIN_PHONE = '+19255551234'
 const phoneVerifyBonusCredits = 2
 const newAccountCredits = starterCredits + phoneVerifyBonusCredits
@@ -355,11 +356,15 @@ export const upsertUserOnLogin = async (env, { phoneE164, request, existingUserI
         credit_balance, credits_granted, last_client, updated_at
       ) VALUES (?, ?, ?, ?, ?, 'active', 'web', ?, ?, ?, ?)`,
     ).bind(userId, phoneE164, now, now, now, newAccountCredits, newAccountCredits, client, now),
-    env.ACCOUNT_DB.prepare(
-      `INSERT INTO credit_events (
-        id, user_id, created_at, kind, reason, credits_delta, balance_after, actor_type, note
-      ) VALUES (?, ?, ?, 'grant', 'signup_starter', ?, ?, 'system', 'Starter credits')`,
-    ).bind(crypto.randomUUID(), userId, now, starterCredits, starterCredits),
+    ...(starterCredits > 0
+      ? [
+          env.ACCOUNT_DB.prepare(
+            `INSERT INTO credit_events (
+              id, user_id, created_at, kind, reason, credits_delta, balance_after, actor_type, note
+            ) VALUES (?, ?, ?, 'grant', 'signup_starter', ?, ?, 'system', 'Starter credits')`,
+          ).bind(crypto.randomUUID(), userId, now, starterCredits, starterCredits),
+        ]
+      : []),
     env.ACCOUNT_DB.prepare(
       `INSERT INTO credit_events (
         id, user_id, created_at, kind, reason, credits_delta, balance_after, actor_type, note

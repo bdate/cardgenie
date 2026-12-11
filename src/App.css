@@ -7326,6 +7326,13 @@ select.is-placeholder option {
   font-weight: 750;
 }
 
+.guest-wallet-signin,
+.field-help-follow,
+.holiday-price-follow {
+  display: block;
+  margin-top: 4px;
+}
+
 .nav-leave-hint {
   position: fixed;
   left: 50%;

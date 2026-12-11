@@ -471,7 +471,7 @@ const styleSampleFiles: Record<string, string> = {
   'Bold graphic poster art': 'style-graphic.webp',
   'Vintage greeting card illustration': 'style-vintage.webp',
 }
-const initialCreditBalance = 2
+const initialCreditBalance = 0
 const creditStorageKey = 'cardGenieCredits'
 const formDraftStorageKey = 'cardGenieFormDraft'
 const welcomeHandoffStorageKey = 'cardGenieWelcomeHandoff'
@@ -9125,11 +9125,7 @@ function App() {
     setHasSentCurrentCard(false)
     setHasPrintedCurrentCard(false)
     setShowCompletionNote(true)
-    setCreditNotice(
-      holidaySpecialActive()
-        ? 'Creating a card is free. Through January 1, sending is 1 credit a person.'
-        : 'Creating a card is free. Sending uses 3 credits.',
-    )
+    setCreditNotice('Creating a card is free. Sending one person is 3 credits.')
     window.setTimeout(() => setShowCompletionNote(false), 6000)
     clearStoredGenerationJob()
     clearActionFeedback()
@@ -10534,6 +10530,7 @@ function App() {
     setCreditNotice(formatted)
     if (where === 'send') {
       setDeliveryNotice(formatted)
+      openCreditPurchase()
     } else {
       setRefinementNotice(formatted)
     }
@@ -12241,17 +12238,20 @@ function App() {
               <div className="credit-wallet is-guest">
                 <div>
                   <span className="guest-wallet-kicker">Try creating a card in seconds</span>
-                  <strong>Your first card is free!</strong>
+                  <strong>Making the card is free.</strong>
                   <small>
-                    Returning member,{' '}
-                    <button
-                      className="text-action-link credit-details-toggle"
-                      type="button"
-                      disabled={isLoadingAccountHistory}
-                      onClick={openSignIn}
-                    >
-                      sign in here.
-                    </button>
+                    Sending one person is 3 credits.
+                    <span className="guest-wallet-signin">
+                      Returning member,{' '}
+                      <button
+                        className="text-action-link credit-details-toggle"
+                        type="button"
+                        disabled={isLoadingAccountHistory}
+                        onClick={openSignIn}
+                      >
+                        sign in here.
+                      </button>
+                    </span>
                   </small>
                 </div>
               </div>
@@ -12342,11 +12342,11 @@ function App() {
                   ×
                 </button>
                 <ul>
-                  <li>You start with 2 credits on this device.</li>
-                  <li>Sign in with your mobile number to get 2 more and keep credits across devices.</li>
+                  <li>Creating and previewing a card is free.</li>
+                  <li>Confirming your mobile number adds 2 credits. Sending one person is 3, so the first send uses a credit pack.</li>
                   <li>
                     {holidaySpecialActive()
-                      ? 'Through January 1, sending is 1 credit a person.'
+                      ? 'Through January 1, a group send is 1 credit a person, and a send is never less than 3 credits.'
                       : 'Sending a card uses 3 credits (2 more for each extra recipient). A list of 5 or more is 2 credits a person, and 25 or more is 1 credit a person.'}
                   </li>
                   <li>Cover changes and AI text changes use 1 credit each.</li>
@@ -12508,8 +12508,8 @@ function App() {
               ) : (
                 <>
                   <p className="field-help">
-                    Enter your mobile number and we’ll text you a sign-in code. New here? You’ll get 2 free credits
-                    when you confirm.
+                    Enter your mobile number and we’ll text you a sign-in code.
+                    <span className="field-help-follow">New here? Confirming adds 2 credits. Sending one person is 3.</span>
                   </p>
                   <label>
                     Mobile number
@@ -16508,7 +16508,10 @@ function App() {
                     {holidaySpecialActive() && (
                       <p className="holiday-price-banner">
                         <span className="holiday-price-icon" aria-hidden="true">🎄</span>
-                        <span>Holiday price through January 1 • 1 credit a person, about 50 cents.</span>
+                        <span>
+                          Holiday price through January 1
+                          <span className="holiday-price-follow">1 credit a person, and never less than 3 credits.</span>
+                        </span>
                       </p>
                     )}
                     {(holidayListImportOpen || !holidayListDraft.trim()) && (
