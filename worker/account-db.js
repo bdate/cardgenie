@@ -265,7 +265,7 @@ const mapUser = (row) => {
 
   return {
     id: row.id,
-    phoneE164: row.phone_e164,
+    phoneE164: publicPhone(row.phone_e164),
     email: row.email || '',
     preferredName: String(row.preferred_name || '').trim(),
     mailingAddress: parseMailingAddressJson(row.mailing_address_json),
@@ -279,6 +279,13 @@ const mapUser = (row) => {
     lastUsedAt: row.last_used_at,
   }
 }
+
+/** Storage key for an email-only account. The users table requires a unique phone column. */
+export const emailLoginPhoneKey = (email) => `email:${String(email || '').trim().toLowerCase()}`
+
+export const isEmailLoginKey = (phone) => String(phone || '').startsWith('email:')
+
+const publicPhone = (phone) => (isEmailLoginKey(phone) ? '' : phone || '')
 
 const getUserByPhone = async (db, phoneE164) =>
   db.prepare('SELECT * FROM users WHERE phone_e164 = ?').bind(phoneE164).first()
@@ -396,6 +403,91 @@ export const upsertUserOnLogin = async (env, { phoneE164, request, existingUserI
   }
 }
 
+const getUsersByEmail = async (db, email) => {
+  const result = await db
+    .prepare(
+      `SELECT * FROM users
+       WHERE lower(email) = ? AND status != 'test_retired'
+       ORDER BY created_at ASC`,
+    )
+    .bind(email)
+    .all()
+  return result?.results || []
+}
+
+/** Signs in with an emailed code. An address already on a phone account opens that account. */
+export const upsertUserOnEmailLogin = async (env, { email, request }) => {
+  if (!env.ACCOUNT_DB) {
+    return null
+  }
+
+  const normalized = String(email || '').trim().toLowerCase()
+  const now = isoNow()
+  const client = shortClient(request)
+  const matches = await getUsersByEmail(env.ACCOUNT_DB, normalized)
+  const usable = matches.filter((row) => row.status !== 'blocked')
+  if (matches.length && !usable.length) {
+    throw new Error('This email cannot sign in right now. Email support@card-genie.com.')
+  }
+
+  const existing = usable.find((row) => !isEmailLoginKey(row.phone_e164)) || usable[0]
+  if (existing) {
+    await env.ACCOUNT_DB.prepare(
+      `UPDATE users
+       SET last_login_at = ?, last_used_at = ?, last_client = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+      .bind(now, now, client, now, existing.id)
+      .run()
+    return { ...mapUser({ ...existing, last_login_at: now, last_used_at: now }), isNew: false, phoneVerifyBonusCredits: 0 }
+  }
+
+  const userId = crypto.randomUUID()
+  const phoneKey = emailLoginPhoneKey(normalized)
+  await env.ACCOUNT_DB.batch([
+    env.ACCOUNT_DB.prepare(
+      `INSERT INTO users (
+        id, phone_e164, email, email_updated_at, created_at, last_used_at, last_login_at, status, signup_source,
+        credit_balance, credits_granted, last_client, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', 'web', ?, ?, ?, ?)`,
+    ).bind(
+      userId,
+      phoneKey,
+      normalized,
+      now,
+      now,
+      now,
+      now,
+      newAccountCredits,
+      newAccountCredits,
+      client,
+      now,
+    ),
+    env.ACCOUNT_DB.prepare(
+      `INSERT INTO credit_events (
+        id, user_id, created_at, kind, reason, credits_delta, balance_after, actor_type, note
+      ) VALUES (?, ?, ?, 'grant', 'email_verify_bonus', ?, ?, 'system', 'Bonus for confirming your email')`,
+    ).bind(crypto.randomUUID(), userId, now, phoneVerifyBonusCredits, newAccountCredits),
+  ])
+
+  return {
+    ...mapUser({
+      id: userId,
+      phone_e164: phoneKey,
+      email: normalized,
+      credit_balance: newAccountCredits,
+      credits_granted: newAccountCredits,
+      credits_purchased: 0,
+      credits_spent: 0,
+      status: 'active',
+      created_at: now,
+      last_used_at: now,
+    }),
+    isNew: true,
+    phoneVerifyBonusCredits,
+  }
+}
+
 /** Creates an account ahead of first sign-in so admin-granted credits wait for that number. */
 export const createGiftAccount = async (env, { phoneE164, preferredName = '' }) => {
   if (!env.ACCOUNT_DB || !phoneE164) return null
@@ -470,6 +562,7 @@ const creditReasonLabel = (reason) => {
   const labels = {
     signup_starter: 'Starter credits',
     phone_verify_bonus: 'Phone confirmation bonus',
+    email_verify_bonus: 'Email confirmation bonus',
     demo_purchase: 'Credit purchase',
     stripe_purchase: 'Credit purchase',
     balance_sync: 'Credits added',
@@ -1947,7 +2040,7 @@ export const listAdminShoppers = async (env, { query = '', limit = 200 } = {}) =
   const result = await (q ? statement.bind(`%${q}%`, digits ? `%${digits}%` : '', q) : statement).all()
   return (result.results || []).map((row) => ({
     id: row.id,
-    phoneE164: row.phone_e164 || '',
+    phoneE164: publicPhone(row.phone_e164),
     email: row.email || '',
     preferredName: String(row.preferred_name || '').trim(),
     mailingAddress: parseMailingAddressJson(row.mailing_address_json),

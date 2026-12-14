@@ -3312,6 +3312,7 @@ function App() {
   const [accountHistory, setAccountHistory] = useState<{
     phoneE164?: string
     account?: {
+      phoneE164?: string
       creditBalance?: number
       creditsGranted?: number
       creditsPurchased?: number
@@ -3621,6 +3622,8 @@ function App() {
   const [deliveryNotice, setDeliveryNotice] = useState('')
   const [lastSentNotice, setLastSentNotice] = useState('')
   const [accountPhone, setAccountPhone] = useState('')
+  const [accountEmail, setAccountEmail] = useState('')
+  const [accountSignInMethod, setAccountSignInMethod] = useState<'phone' | 'email'>('phone')
   const [accountCode, setAccountCode] = useState('')
   const [accountCodeSentTo, setAccountCodeSentTo] = useState('')
   const [accountSession, setAccountSession] = useState<{
@@ -4315,7 +4318,9 @@ function App() {
   const sendTextReady = deliveryMethod !== 'text' || (Boolean(textSenderName.trim()) && smsConsentConfirmed)
   const sendReady = sendDestinationsReady && sendCopyReady && sendScheduleReady && sendTextReady
   const accountPhoneReady = validatePhoneNumber(accountPhone).ok
+  const accountEmailReady = validateEmailAddress(accountEmail).ok
   const accountCodeReady = /^\d{6}$/.test(accountCode.trim())
+  const signingInWithEmail = accountSignInMethod === 'email'
   // Counts the send form as seen only once it's actually scrolled into view.
   useEffect(() => {
     if (!sendFormVisible || typeof IntersectionObserver === 'undefined') return
@@ -9782,14 +9787,14 @@ function App() {
     if (accountSession || !sendAuthOpen) return null
     return (
       <div className="account-gate">
-        <span className="field-title">Confirm your number to send</span>
+        <span className="field-title">{signingInWithEmail ? 'Confirm your email to send' : 'Confirm your number to send'}</span>
         {accountCodeSentTo ? (
           <>
             <p className="field-help">
-              We texted a code to <strong>{accountCodeSentTo}</strong>.
+              {signingInWithEmail ? 'We emailed a code to' : 'We texted a code to'} <strong>{accountCodeSentTo}</strong>.
             </p>
             <label>
-              Text code
+              {signingInWithEmail ? 'Email code' : 'Text code'}
               <input
                 inputMode="numeric"
                 autoComplete="one-time-code"
@@ -9829,10 +9834,43 @@ function App() {
                   setAccountCode('')
                   setDeliveryNotice('')
                   setHolidayListNotice('')
-                  focusFieldAfterRender('.account-gate input[type="tel"]')
+                  focusFieldAfterRender(signingInWithEmail ? '.account-gate input[type="email"]' : '.account-gate input[type="tel"]')
                 }}
               >
-                Use a different number
+                {signingInWithEmail ? 'Use a different email' : 'Use a different number'}
+              </button>
+            </p>
+          </>
+        ) : signingInWithEmail ? (
+          <>
+            <label>
+              Email
+              <input
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                value={accountEmail}
+                onChange={(event) => {
+                  setAccountEmail(event.target.value)
+                  if (event.target.value.trim()) trackLanding('confirm_opened')
+                }}
+                placeholder="you@example.com"
+              />
+            </label>
+            {(isSendingAccountCode || accountEmailReady) && (
+              <button
+                className="primary-button"
+                type="button"
+                disabled={isSendingAccountCode}
+                aria-busy={isSendingAccountCode}
+                onClick={() => void requestAccountCode()}
+              >
+                {isSendingAccountCode ? 'Sending code...' : 'Email me a code'}
+              </button>
+            )}
+            <p className="account-gate-links">
+              <button className="text-action-link" type="button" onClick={() => switchAccountSignIn('phone')}>
+                Use a mobile number instead
               </button>
             </p>
           </>
@@ -9863,6 +9901,11 @@ function App() {
                 {isSendingAccountCode ? 'Sending code...' : 'Text me a code'}
               </button>
             )}
+            <p className="account-gate-links">
+              <button className="text-action-link" type="button" onClick={() => switchAccountSignIn('email')}>
+                Use email instead
+              </button>
+            </p>
           </>
         )}
       </div>
@@ -11419,13 +11462,25 @@ function App() {
     }
   }
 
+  const switchAccountSignIn = (method: 'phone' | 'email') => {
+    setAccountSignInMethod(method)
+    setAccountCodeSentTo('')
+    setAccountCode('')
+    setAccountHistoryError('')
+    setDeliveryNotice('')
+    focusFieldAfterRender(method === 'email' ? '.account-gate input[type="email"]' : '.account-gate input[type="tel"]')
+  }
+
   const requestAccountCode = async () => {
-    const validated = validatePhoneNumber(accountPhone)
+    const validated = signingInWithEmail ? validateEmailAddress(accountEmail) : validatePhoneNumber(accountPhone)
     if (!validated.ok) {
+      const message = signingInWithEmail
+        ? validated.message.replace('the recipient email address', 'your email address')
+        : validated.message
       if (showAccountPage) {
-        setAccountHistoryError(validated.message)
+        setAccountHistoryError(message)
       } else {
-        setDeliveryNotice(validated.message)
+        setDeliveryNotice(message)
       }
       return
     }
@@ -11433,7 +11488,7 @@ function App() {
     const activeField = document.activeElement
     if (!(activeField instanceof HTMLInputElement)) {
       document
-        .querySelector<HTMLInputElement>('.account-gate input[type="tel"]')
+        .querySelector<HTMLInputElement>(signingInWithEmail ? '.account-gate input[type="email"]' : '.account-gate input[type="tel"]')
         ?.focus({ preventScroll: true })
     }
     setIsSendingAccountCode(true)
@@ -11445,23 +11500,30 @@ function App() {
       const response = await fetch(apiUrl('/api/auth/otp/start'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: validated.value }),
+        body: JSON.stringify(signingInWithEmail ? { email: validated.value } : { phone: validated.value }),
       })
       const data = await getApiJson(response, 'Unable to send a sign-in code.')
       if (!response.ok) {
         throw new Error(data.error || 'Unable to send a sign-in code.')
       }
 
-      const sentTo = formatPhoneNumberDisplay(String(data.phoneE164 || validated.value))
-      setAccountPhone(sentTo)
+      const sentTo = signingInWithEmail
+        ? String(data.email || validated.value)
+        : formatPhoneNumberDisplay(String(data.phoneE164 || validated.value))
+      if (signingInWithEmail) {
+        setAccountEmail(sentTo)
+      } else {
+        setAccountPhone(sentTo)
+      }
       const resent = Boolean(accountCodeSentTo)
       setAccountCodeSentTo(sentTo)
       trackLanding('code_requested')
       focusFieldAfterRender('.account-gate input[autocomplete="one-time-code"]')
+      const resentMessage = signingInWithEmail ? 'We emailed you a new code.' : 'We texted you a new code.'
       if (showAccountPage) {
-        setAccountHistoryError(resent ? 'We texted you a new code.' : '')
+        setAccountHistoryError(resent ? resentMessage : '')
       } else if (resent) {
-        setDeliveryNotice('We texted you a new code.')
+        setDeliveryNotice(resentMessage)
       } else {
         setDeliveryNotice('')
       }
@@ -11479,18 +11541,23 @@ function App() {
   }
 
   const verifyAccountCode = async () => {
-    const validated = validatePhoneNumber(accountPhone)
+    const validated = signingInWithEmail ? validateEmailAddress(accountEmail) : validatePhoneNumber(accountPhone)
       if (!validated.ok) {
+        const message = signingInWithEmail
+          ? validated.message.replace('the recipient email address', 'your email address')
+          : validated.message
         if (showAccountPage) {
-          setAccountHistoryError(validated.message)
+          setAccountHistoryError(message)
         } else {
-          setDeliveryNotice(validated.message)
+          setDeliveryNotice(message)
         }
         return
       }
 
       if (!/^\d{6}$/.test(accountCode.trim())) {
-        const message = 'Enter the 6-digit code from the text message.'
+        const message = signingInWithEmail
+          ? 'Enter the 6-digit code from the email.'
+          : 'Enter the 6-digit code from the text message.'
         if (showAccountPage) {
           setAccountHistoryError(message)
         } else {
@@ -11500,7 +11567,7 @@ function App() {
       }
 
       setIsVerifyingAccountCode(true)
-      showActionFeedback('Confirming your number…')
+      showActionFeedback(signingInWithEmail ? 'Confirming your email…' : 'Confirming your number…')
       setDeliveryNotice('')
       setAccountHistoryError('')
 
@@ -11508,7 +11575,11 @@ function App() {
       const response = await fetch(apiUrl('/api/auth/otp/verify'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: validated.value, code: accountCode.trim() }),
+        body: JSON.stringify(
+          signingInWithEmail
+            ? { email: validated.value, code: accountCode.trim() }
+            : { phone: validated.value, code: accountCode.trim() },
+        ),
       })
       const data = await getApiJson(response, 'Unable to confirm that code.')
       if (!response.ok || !data.token) {
@@ -11518,10 +11589,12 @@ function App() {
       const token = String(data.token)
       const signingInFromAccount = showAccountPage
       const preferredName = String(data.preferredName || '').trim()
+      const signedInPhone = String(data.phoneE164 || (signingInWithEmail ? '' : validated.value))
+      const signedInEmail = String(data.email || (signingInWithEmail ? validated.value : ''))
       saveAccountSession({
         token,
-        phoneE164: String(data.phoneE164 || validated.value),
-        copyEmail: String(data.email || ''),
+        phoneE164: signedInPhone.startsWith('email:') ? '' : signedInPhone,
+        copyEmail: signedInEmail,
         preferredName,
       })
       setAccountPreferredName(preferredName)
@@ -11546,16 +11619,19 @@ function App() {
         pendingSendAfterAuthRef.current = false
         setSendAuthOpen(false)
       }
+      const confirmedLabel = signingInWithEmail ? 'Your email is confirmed' : 'Your number is confirmed'
       const registrationMessage =
         data.isNew && bonusCredits > 0
-          ? `Your number is confirmed. We added ${bonusCredits} credits for registering.`
-          : data.message || 'Your number is confirmed. You can send the card.'
+          ? `${confirmedLabel}. We added ${bonusCredits} credits for registering.`
+          : data.message || `${confirmedLabel}. You can send the card.`
       if (continueList && !signingInFromAccount) {
         window.setTimeout(() => void sendHolidayList(), 0)
       } else if (continueSend && !signingInFromAccount) {
         setDeliveryNotice('')
         if (data.isNew && bonusCredits > 0) {
-          setCreditNotice(`+${bonusCredits} credits for confirming your mobile number.`)
+          setCreditNotice(
+            `+${bonusCredits} credits for confirming your ${signingInWithEmail ? 'email' : 'mobile number'}.`,
+          )
         }
         window.setTimeout(() => deliveryFormRef.current?.requestSubmit(), 0)
       } else if (signingInFromAccount) {
@@ -11565,14 +11641,16 @@ function App() {
       } else {
         setDeliveryNotice(registrationMessage)
         if (data.isNew && bonusCredits > 0) {
-          setCreditNotice(`+${bonusCredits} credits for confirming your mobile number.`)
+          setCreditNotice(
+            `+${bonusCredits} credits for confirming your ${signingInWithEmail ? 'email' : 'mobile number'}.`,
+          )
         }
       }
       if (!preferredName) {
         try {
           const dismissed =
             window.localStorage.getItem(
-              preferredNamePromptStorageKey(String(data.phoneE164 || validated.value)),
+              preferredNamePromptStorageKey(String(data.phoneE164 || data.email || validated.value)),
             ) === '1'
           if (!dismissed) {
             setPreferredNamePromptDraft('')
@@ -12343,7 +12421,7 @@ function App() {
                 </button>
                 <ul>
                   <li>Creating and previewing a card is free.</li>
-                  <li>Confirming your mobile number adds 2 credits. Sending one person is 3, so the first send uses a credit pack.</li>
+                  <li>Confirming your mobile number or email adds 2 credits. Sending one person is 3, so the first send uses a credit pack.</li>
                   <li>
                     {holidaySpecialActive()
                       ? 'Through January 1, a group send is 1 credit a person, and a send is never less than 3 credits.'
@@ -12455,10 +12533,10 @@ function App() {
               {accountCodeSentTo ? (
                 <>
                   <p className="field-help">
-                    Enter the 6-digit code we texted to <strong>{accountCodeSentTo}</strong>.
+                    Enter the 6-digit code we {signingInWithEmail ? 'emailed' : 'texted'} to <strong>{accountCodeSentTo}</strong>.
                   </p>
                   <label>
-                    Text code
+                    {signingInWithEmail ? 'Email code' : 'Text code'}
                     <input
                       inputMode="numeric"
                       autoComplete="one-time-code"
@@ -12498,30 +12576,46 @@ function App() {
                         setAccountCodeSentTo('')
                         setAccountCode('')
                         setAccountHistoryError('')
-                        focusFieldAfterRender('.account-gate input[type="tel"]')
+                        focusFieldAfterRender(signingInWithEmail ? '.account-gate input[type="email"]' : '.account-gate input[type="tel"]')
                       }}
                     >
-                      Use a different number
+                      {signingInWithEmail ? 'Use a different email' : 'Use a different number'}
                     </button>
                   </p>
                 </>
               ) : (
                 <>
                   <p className="field-help">
-                    Enter your mobile number and we’ll text you a sign-in code.
+                    {signingInWithEmail
+                      ? 'Enter your email and we’ll send you a sign-in code.'
+                      : 'Enter your mobile number and we’ll text you a sign-in code.'}
                     <span className="field-help-follow">New here? Confirming adds 2 credits. Sending one person is 3.</span>
                   </p>
-                  <label>
-                    Mobile number
-                    <input
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      value={accountPhone}
-                      onChange={(event) => setAccountPhone(event.target.value)}
-                      placeholder="(925) 555-1234"
-                    />
-                  </label>
+                  {signingInWithEmail ? (
+                    <label>
+                      Email
+                      <input
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        value={accountEmail}
+                        onChange={(event) => setAccountEmail(event.target.value)}
+                        placeholder="you@example.com"
+                      />
+                    </label>
+                  ) : (
+                    <label>
+                      Mobile number
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        value={accountPhone}
+                        onChange={(event) => setAccountPhone(event.target.value)}
+                        placeholder="(925) 555-1234"
+                      />
+                    </label>
+                  )}
                   {accountHistoryError && (
                     <div className="field-notice">
                       {/confirm your mobile number/i.test(accountHistoryError) ? (
@@ -12538,16 +12632,25 @@ function App() {
                       )}
                     </div>
                   )}
-                  {(isSendingAccountCode || validatePhoneNumber(accountPhone).ok) && (
+                  {(isSendingAccountCode || (signingInWithEmail ? accountEmailReady : accountPhoneReady)) && (
                     <button
                       className="primary-button"
                       type="submit"
                       disabled={isSendingAccountCode}
                       aria-busy={isSendingAccountCode}
                     >
-                      {isSendingAccountCode ? 'Sending code…' : 'Text me a code'}
+                      {isSendingAccountCode ? 'Sending code…' : signingInWithEmail ? 'Email me a code' : 'Text me a code'}
                     </button>
                   )}
+                  <p className="account-gate-links">
+                    <button
+                      className="text-action-link"
+                      type="button"
+                      onClick={() => switchAccountSignIn(signingInWithEmail ? 'phone' : 'email')}
+                    >
+                      {signingInWithEmail ? 'Use a mobile number instead' : 'Use email instead'}
+                    </button>
+                  </p>
                 </>
               )}
               <button className="text-action-link account-gate-back" type="button" onClick={() => {
@@ -12800,8 +12903,12 @@ function App() {
                   <strong>{accountHistory.account?.creditsSpent ?? 0}</strong>
                 </div>
                 <div>
-                  <span>Phone</span>
-                  <strong>{formatPhoneNumberDisplay(accountHistory.phoneE164 || accountSession?.phoneE164 || '')}</strong>
+                  <span>{accountSession?.phoneE164 ? 'Phone' : 'Email'}</span>
+                  <strong>
+                    {accountSession?.phoneE164
+                      ? formatPhoneNumberDisplay(accountHistory.account?.phoneE164 || accountSession.phoneE164)
+                      : accountHistory.account?.email || accountSession?.copyEmail || ''}
+                  </strong>
                 </div>
               </div>
               )}

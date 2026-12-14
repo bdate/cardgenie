@@ -74,6 +74,7 @@ import {
   markTestimonialThanked,
   clearTestimonialThanked,
   upsertUserOnLogin,
+  upsertUserOnEmailLogin,
   createGiftAccount,
   queueAdConversion,
   listPendingAdConversions,
@@ -3592,9 +3593,179 @@ const retireTestLoginAccount = async (env) => {
     .run()
 }
 
+const signInCodeEmail = (code) => ({
+  subject: 'Your Card Genie code',
+  fromName: 'Card Genie',
+  text: `Your Card Genie code is ${code}. It expires in 10 minutes.`,
+  html: `<p>Your Card Genie code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`,
+})
+
+const emailSignInError = (error) => {
+  const message = error instanceof Error ? error.message : 'Enter your email address.'
+  return message.replace('the recipient email address', 'your email address')
+}
+
+const startEmailOtp = async (request, env, body) => {
+  if (!env.CARD_STORE) {
+    return jsonResponse(request, env, { error: 'Account storage is not configured.' }, 500)
+  }
+
+  let email
+  try {
+    email = normalizeEmailAddress(body.email)
+  } catch (error) {
+    return jsonResponse(request, env, { error: emailSignInError(error) }, 400)
+  }
+
+  const otpKey = `otp:email:${email}`
+  const existing = (await env.CARD_STORE.get(otpKey, 'json')) || null
+  if (existing?.sentAt && Date.now() - existing.sentAt < 30 * 1000) {
+    return jsonResponse(request, env, { error: 'Please wait a moment before requesting another code.' }, 429)
+  }
+
+  const ipLimited = await checkRateLimits(env, `otp-ip:${clientIp(request)}`, OTP_IP_LIMITS)
+  const emailLimited = ipLimited ? null : await checkRateLimits(env, `otp-email:${email}`, OTP_PHONE_LIMITS)
+  if (ipLimited || emailLimited) {
+    return rateLimitedResponse(
+      request,
+      env,
+      ipLimited || emailLimited,
+      'You’ve asked for several codes in a short time. Please wait a little while, then try again.',
+    )
+  }
+  const volume = await trackDailyVolume(env, 'otp')
+  if (volume.paused) {
+    return jsonResponse(
+      request,
+      env,
+      { error: 'We can’t send sign-in codes right now. Please try again later, or email support@card-genie.com.', code: 'busy' },
+      503,
+    )
+  }
+
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0')
+  await env.CARD_STORE.put(
+    otpKey,
+    JSON.stringify({ codeHash: await hashSecret(code), attempts: 0, sentAt: Date.now(), email }),
+    { expirationTtl: otpTtlSeconds },
+  )
+  await sendSendGridEmailDelivery({ env, to: email, copy: signInCodeEmail(code) })
+  return jsonResponse(request, env, { ok: true, email, message: 'We emailed you a 6-digit code.' })
+}
+
+const verifyEmailOtp = async (request, env, body) => {
+  if (!env.CARD_STORE) {
+    return jsonResponse(request, env, { error: 'Account storage is not configured.' }, 500)
+  }
+
+  let email
+  try {
+    email = normalizeEmailAddress(body.email)
+  } catch (error) {
+    return jsonResponse(request, env, { error: emailSignInError(error) }, 400)
+  }
+
+  const cleanCode = String(body.code || '').replace(/\D/g, '')
+  if (cleanCode.length !== 6) {
+    return jsonResponse(request, env, { error: 'Enter the 6-digit code from the email.' }, 400)
+  }
+
+  const failedKey = `otp-fail:email:${email}`
+  if ((await peekCount(env, failedKey, DAY)) >= OTP_FAILED_TRIES_PER_DAY) {
+    return jsonResponse(
+      request,
+      env,
+      { error: 'Too many wrong codes today. Please try again tomorrow, or email support@card-genie.com.', code: 'rate_limited' },
+      429,
+    )
+  }
+
+  const otpKey = `otp:email:${email}`
+  const challenge = await env.CARD_STORE.get(otpKey, 'json')
+  if (!challenge) {
+    return jsonResponse(request, env, { error: 'That code expired. Request a new one.' }, 400)
+  }
+  if ((challenge.attempts || 0) >= 5) {
+    return jsonResponse(request, env, { error: 'Too many tries. Request a new code.' }, 400)
+  }
+  if ((await hashSecret(cleanCode)) !== challenge.codeHash) {
+    await addHit(env, failedKey, DAY)
+    await env.CARD_STORE.put(
+      otpKey,
+      JSON.stringify({ ...challenge, attempts: (challenge.attempts || 0) + 1 }),
+      { expirationTtl: otpTtlSeconds },
+    )
+    return jsonResponse(request, env, { error: 'That code does not match. Try again.' }, 400)
+  }
+
+  const account = await upsertUserOnEmailLogin(env, { email, request })
+  if (!account?.id) {
+    return jsonResponse(request, env, { error: 'Account storage is not configured.' }, 500)
+  }
+
+  const userKey = `user:email:${email}`
+  const user = {
+    id: account.id,
+    phoneE164: account.phoneE164 || '',
+    email: account.email || email,
+    creditBalance: account.creditBalance ?? 0,
+    createdAt: account.createdAt || Date.now(),
+    lastLoginAt: Date.now(),
+  }
+  await env.CARD_STORE.put(userKey, JSON.stringify(user))
+  if (user.phoneE164) {
+    await env.CARD_STORE.put(`user:phone:${user.phoneE164}`, JSON.stringify(user))
+  }
+
+  const token = crypto.randomUUID()
+  await env.CARD_STORE.put(
+    `session:${token}`,
+    JSON.stringify({
+      token,
+      userId: user.id,
+      phoneE164: user.phoneE164,
+      email: user.email,
+      createdAt: Date.now(),
+    }),
+    { expirationTtl: accountSessionTtlSeconds },
+  )
+  await env.CARD_STORE.delete(otpKey)
+
+  let profile = null
+  try {
+    profile = await getAccountForSession(env, user.id)
+  } catch (profileError) {
+    console.error(profileError)
+  }
+
+  const bonusCredits = account.isNew ? account.phoneVerifyBonusCredits ?? 0 : 0
+  return jsonResponse(request, env, {
+    ok: true,
+    token,
+    phoneE164: user.phoneE164,
+    email: profile?.email || user.email,
+    preferredName: profile?.preferredName || '',
+    mailingAddress: profile?.mailingAddress || null,
+    creditBalance: profile?.creditBalance ?? user.creditBalance ?? 0,
+    paidCreditBalance: profile?.paidCreditBalance ?? 0,
+    isNew: account.isNew === true,
+    phoneVerifyBonusCredits: bonusCredits,
+    message:
+      account.isNew === true
+        ? bonusCredits > 0
+          ? 'Your email is confirmed. We added 2 credits for registering.'
+          : 'Your email is confirmed.'
+        : 'Welcome back.',
+  })
+}
+
 const handleStartAccountOtp = async (request, env) => {
   try {
-    const { phone, source } = (await readJson(request)) || {}
+    const body = (await readJson(request)) || {}
+    if (String(body.email || '').trim() && !String(body.phone || '').trim()) {
+      return await startEmailOtp(request, env, body)
+    }
+    const { phone, source } = body
     const phoneE164 = normalizePhoneNumber(phone)
     const brandName = source === 'gcu' ? SMS_BRANDS.gcu.name : ''
 
@@ -3686,7 +3857,11 @@ const handleStartAccountOtp = async (request, env) => {
 
 const handleVerifyAccountOtp = async (request, env) => {
   try {
-    const { phone, code, source } = (await readJson(request)) || {}
+    const body = (await readJson(request)) || {}
+    if (String(body.email || '').trim() && !String(body.phone || '').trim()) {
+      return await verifyEmailOtp(request, env, body)
+    }
+    const { phone, code, source } = body
     const phoneE164 = normalizePhoneNumber(phone)
     const cleanCode = String(code || '').replace(/\D/g, '')
 
@@ -3855,7 +4030,7 @@ const DAILY_VOLUME_ALERTS = {
 }
 const SAFETY_ALERT_EMAIL = 'cardgenie@gcuniverse.com'
 const ANON_REVISION_LIMIT_MESSAGE =
-  'You’ve used today’s free changes. Confirm your mobile number to keep editing. It only takes a moment.'
+  'You’ve used today’s free changes. Sign in to keep editing. It only takes a moment.'
 
 const clientIp = (request) => request.headers.get('CF-Connecting-IP') || 'unknown'
 const visitorKey = (request, session) => (session?.userId ? `u:${session.userId}` : `ip:${clientIp(request)}`)

@@ -54,16 +54,17 @@ const readBearerToken = (req) => {
   return match?.[1]?.trim() || ''
 }
 
-const getLocalDevUser = (phoneE164) => {
+const getLocalDevUser = (phoneE164, email = '') => {
   const existing = localAccountUsers.get(phoneE164)
   if (existing) {
     return existing
   }
 
+  const emailLogin = String(phoneE164 || '').startsWith('email:')
   const user = {
     id: crypto.randomUUID(),
-    phoneE164,
-    email: '',
+    phoneE164: emailLogin ? '' : phoneE164,
+    email: emailLogin ? String(email || phoneE164.slice('email:'.length)) : '',
     preferredName: '',
     mailingAddress: null,
     creditBalance: 50,
@@ -2834,6 +2835,16 @@ app.post('/api/auth/otp/start', (req, res) => {
   }
 
   try {
+    const emailLogin = String(req.body?.email || '').trim() && !String(req.body?.phone || '').trim()
+    if (emailLogin) {
+      const email = normalizeEmailAddress(req.body.email)
+      console.log(`[local dev auth] Sign-in code for ${email}: ${localDevOtpCode}`)
+      return res.json({
+        ok: true,
+        email,
+        message: `Local dev: enter ${localDevOtpCode} (also printed in the API terminal). No email was sent.`,
+      })
+    }
     const phoneE164 = normalizePhoneNumber(req.body?.phone)
     console.log(`[local dev auth] Sign-in code for ${phoneE164}: ${localDevOtpCode}`)
     return res.json({
@@ -2854,7 +2865,9 @@ app.post('/api/auth/otp/verify', (req, res) => {
   }
 
   try {
-    const phoneE164 = normalizePhoneNumber(req.body?.phone)
+    const emailLogin = String(req.body?.email || '').trim() && !String(req.body?.phone || '').trim()
+    const email = emailLogin ? normalizeEmailAddress(req.body.email) : ''
+    const phoneE164 = emailLogin ? `email:${email}` : normalizePhoneNumber(req.body?.phone)
     const cleanCode = String(req.body?.code || '')
       .replace(/\D/g, '')
       .padStart(6, '0')
@@ -2864,7 +2877,7 @@ app.post('/api/auth/otp/verify', (req, res) => {
       return res.status(400).json({ error: 'That code does not match. Check the API terminal for the local dev code.' })
     }
 
-    const user = getLocalDevUser(phoneE164)
+    const user = getLocalDevUser(phoneE164, email)
     user.lastLoginAt = Date.now()
     const token = crypto.randomUUID()
     localAccountSessions.set(token, { token, userId: user.id, phoneE164, createdAt: Date.now() })
@@ -2872,14 +2885,14 @@ app.post('/api/auth/otp/verify', (req, res) => {
     return res.json({
       ok: true,
       token,
-      phoneE164,
+      phoneE164: user.phoneE164,
       email: user.email || '',
       preferredName: user.preferredName || '',
       mailingAddress: user.mailingAddress || null,
       creditBalance: user.creditBalance,
       isNew: false,
       phoneVerifyBonusCredits: 0,
-      message: 'Your number is confirmed (local dev).',
+      message: emailLogin ? 'Your email is confirmed (local dev).' : 'Your number is confirmed (local dev).',
     })
   } catch (error) {
     return res.status(400).json({
