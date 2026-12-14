@@ -140,7 +140,7 @@ export default function Welcome() {
     <a className="welcome-skip" href="#welcome-main">Skip to content</a>
     <header className="welcome-header">
       <a className="welcome-brand" href={creatorUrl(undefined, preview)} aria-label="Card Genie home"><img src="/logo-mark.png" width="56" height="56" alt="" /><span>Card Genie</span></a>
-      <nav aria-label="Welcome navigation">{variant !== 'c' && <a href="#examples">See examples</a>}<button onClick={() => location.assign(creatorUrl(undefined, preview) + '&account=1')}>Sign in</button></nav>
+      <nav aria-label="Welcome navigation">{variant !== 'c' && <a href="#examples">See examples</a>}<button onClick={() => location.assign(creatorUrl(undefined, preview) + '&account=1')}>Register or sign in</button></nav>
     </header>
     <main id="welcome-main">
       <section className="welcome-hero" aria-labelledby="welcome-heading">

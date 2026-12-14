@@ -4247,7 +4247,7 @@ function App() {
       ? `Hi ${accountFirstName}. ${credits} credits in your account`
       : `${credits} credits in your account`
     : `${credits} credits on this device`
-  const accountButtonLabel = isSignedIn ? 'My account' : 'Sign in'
+  const accountButtonLabel = isSignedIn ? 'My account' : 'Register or sign in'
   const adminMetricsPeriodLabel =
     adminMetricsPeriod === 'today'
       ? 'today'
@@ -9788,6 +9788,13 @@ function App() {
     return (
       <div className="account-gate">
         <span className="field-title">{signingInWithEmail ? 'Confirm your email to send' : 'Confirm your number to send'}</span>
+        {!accountCodeSentTo && (
+          <p className="field-help">
+            {signingInWithEmail
+              ? 'We’ll email you a code. No password. This registers you, and it’s how you come back.'
+              : 'We’ll text a code to a US or Canadian mobile number. No password. This registers you, and it’s how you come back.'}
+          </p>
+        )}
         {accountCodeSentTo ? (
           <>
             <p className="field-help">
@@ -12320,15 +12327,15 @@ function App() {
                   <small>
                     Sending one person is 3 credits.
                     <span className="guest-wallet-signin">
-                      Returning member,{' '}
                       <button
                         className="text-action-link credit-details-toggle"
                         type="button"
                         disabled={isLoadingAccountHistory}
                         onClick={openSignIn}
                       >
-                        sign in here.
+                        Register or sign in
                       </button>
+                      <span className="guest-wallet-note">A text or email code. No password.</span>
                     </span>
                   </small>
                 </div>
@@ -12479,7 +12486,7 @@ function App() {
       {(showAccountPage || onAccountPath) && !isRecipientView && (
         <section
           className={`account-page${accountSession ? '' : ' is-signed-out'}`}
-          aria-label={accountSession ? 'My account' : 'Sign in'}
+          aria-label={accountSession ? 'My account' : 'Register or sign in'}
         >
           {accountSessionPending ? (
             <p>Loading your account…</p>
@@ -12529,7 +12536,7 @@ function App() {
                 void (accountCodeSentTo ? verifyAccountCode() : requestAccountCode())
               }}
             >
-              <h2>Sign in</h2>
+              <h2>Register or sign in</h2>
               {accountCodeSentTo ? (
                 <>
                   <p className="field-help">
@@ -12587,8 +12594,8 @@ function App() {
                 <>
                   <p className="field-help">
                     {signingInWithEmail
-                      ? 'Enter your email and we’ll send you a sign-in code.'
-                      : 'Enter your mobile number and we’ll text you a sign-in code.'}
+                      ? 'We’ll email you a code. No password. This is how you register and how you come back.'
+                      : 'We’ll text a code to a US or Canadian mobile number. No password. This is how you register and how you come back.'}
                     <span className="field-help-follow">New here? Confirming adds 2 credits. Sending one person is 3.</span>
                   </p>
                   {signingInWithEmail ? (

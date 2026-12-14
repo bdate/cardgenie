@@ -7333,6 +7333,11 @@ select.is-placeholder option {
   margin-top: 4px;
 }
 
+.guest-wallet-note {
+  display: block;
+  margin-top: 4px;
+}
+
 .nav-leave-hint {
   position: fixed;
   left: 50%;
