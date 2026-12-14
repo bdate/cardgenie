@@ -107,7 +107,7 @@ export default function ReminderWelcome() {
   return <div className={`welcome welcome-c welcome-reminder welcome-reminder-${partnerId}`}>
     <a className="welcome-skip" href="#welcome-main">Skip to content</a>
     <header className="welcome-header">
-      <a className="welcome-brand" href={`/welcome/${partnerId}`} aria-label="Card Genie home"><img src="/logo-mark.png" width="56" height="56" alt="" /><span>Card Genie</span></a>
+      <a className="welcome-brand" href="/" aria-label="Card Genie home"><img src="/logo-mark.png" width="56" height="56" alt="" /><span>Card Genie</span></a>
       <nav aria-label="Welcome navigation"><button onClick={() => location.assign(`/?account=1&utm_source=${partner.source}`)}>Sign in</button></nav>
     </header>
     <main id="welcome-main">
@@ -174,7 +174,7 @@ export default function ReminderWelcome() {
       </section>
     </main>
     <footer className="welcome-footer">
-      <a className="welcome-brand" href={`/welcome/${partnerId}`} aria-label="Card Genie home"><img src="/logo-mark.png" width="38" height="38" alt="" /><span>Card Genie</span></a>
+      <a className="welcome-brand" href="/" aria-label="Card Genie home"><img src="/logo-mark.png" width="38" height="38" alt="" /><span>Card Genie</span></a>
       <p>A little thought. A little magic. A lot of you.</p>
       <nav aria-label="Footer"><a href="/faq/">FAQ</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a></nav>
     </footer>

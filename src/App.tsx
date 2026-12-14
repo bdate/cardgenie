@@ -12249,7 +12249,7 @@ function App() {
       )}
       <section className="hero-section">
         {isRecipientView ? (
-          <a className="brand brand-split" href="/?create=1" aria-label="Card Genie home">
+          <a className="brand brand-split" href="/" aria-label="Card Genie home">
             <img
               className="brand-mark"
               src={`${import.meta.env.BASE_URL}logo-mark.png`}
@@ -12278,7 +12278,7 @@ function App() {
               />
             </button>
             <h1 className="brand-heading">
-              <a className="brand-wordmark-link" href="/?create=1" aria-label="Card Genie home">
+              <a className="brand-wordmark-link" href="/" aria-label="Card Genie home">
                 <span className="brand-wordmark">Card Genie</span>
               </a>
               <span className="field-label-hidden"> – personalized digital greeting cards with custom artwork</span>
