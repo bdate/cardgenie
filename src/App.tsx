@@ -4424,15 +4424,18 @@ function App() {
         }
 
         const parsed = JSON.parse(raw) as { token?: string; phoneE164?: string; copyEmail?: string }
-        if (!parsed.token || !parsed.phoneE164) {
+        const phoneE164 = String(parsed.phoneE164 || '')
+        const copyEmail = String(parsed.copyEmail || '')
+        // A cellphone sign-in has a number. An email sign-in has the email and no number.
+        if (!parsed.token || (!phoneE164 && !copyEmail)) {
           return
         }
 
-        setAccountSession({ token: parsed.token, phoneE164: parsed.phoneE164, copyEmail: parsed.copyEmail })
-        setAccountPhone(formatPhoneNumberDisplay(parsed.phoneE164))
-        if (parsed.copyEmail) {
-          setSenderCopyEmail(parsed.copyEmail)
-          setPrintShopperEmail(parsed.copyEmail)
+        setAccountSession({ token: parsed.token, phoneE164, copyEmail })
+        if (phoneE164) setAccountPhone(formatPhoneNumberDisplay(phoneE164))
+        if (copyEmail) {
+          setSenderCopyEmail(copyEmail)
+          setPrintShopperEmail(copyEmail)
         }
 
         const response = await fetch(apiUrl('/api/account'), {
@@ -4443,14 +4446,14 @@ function App() {
           window.localStorage.removeItem(accountSessionStorageKey)
           setAccountSession(null)
           setAccountHistory(null)
-          if (parsed.phoneE164) {
-            setAccountPhone(formatPhoneNumberDisplay(parsed.phoneE164))
+          if (phoneE164) {
+            setAccountPhone(formatPhoneNumberDisplay(phoneE164))
           }
           return
         }
 
         const data = await getApiJson(response, 'Unable to load the saved account.')
-        const copyEmail = String(data.email || parsed.copyEmail || '')
+        const nextEmail = String(data.email || copyEmail || '')
         const preferredName = String(data.preferredName || '').trim()
         const mailingAddress = normalizeResumeMailingAddress(
           data.mailingAddress,
@@ -4459,8 +4462,8 @@ function App() {
         const hasMailing = !isMailingAddressBlank(mailingAddress)
         const session = {
           token: parsed.token,
-          phoneE164: String(data.phoneE164 || parsed.phoneE164),
-          copyEmail,
+          phoneE164: String(data.phoneE164 || phoneE164),
+          copyEmail: nextEmail,
           preferredName,
           mailingAddress: hasMailing ? mailingAddress : null,
         }
@@ -4473,22 +4476,22 @@ function App() {
             copyEmail: session.copyEmail,
           }),
         )
-        if (copyEmail) {
-          setSenderCopyEmail(copyEmail)
-          setPrintShopperEmail(copyEmail)
+        if (nextEmail) {
+          setSenderCopyEmail(nextEmail)
+          setPrintShopperEmail(nextEmail)
         }
         if (isCompleteMailingAddress(mailingAddress)) {
           setPrintMailFrom((current) =>
             isDefaultPrintMailFromAddress(current) || !isCompleteMailingAddress(current) ? mailingAddress : current,
           )
         }
-        setAccountProfileEmail(copyEmail)
+        setAccountProfileEmail(nextEmail)
         setAccountPreferredName(preferredName)
         setAccountProfileMailing(hasMailing ? mailingAddress : emptyMailingAddress())
         if (!preferredName) {
           try {
             const dismissed =
-              window.localStorage.getItem(preferredNamePromptStorageKey(session.phoneE164)) === '1'
+              window.localStorage.getItem(preferredNamePromptStorageKey(session.phoneE164 || nextEmail)) === '1'
             if (!dismissed) {
               setPreferredNamePromptDraft('')
               setShowPreferredNamePrompt(true)
@@ -11455,7 +11458,7 @@ function App() {
       if (savedPreferredName) {
         setShowPreferredNamePrompt(false)
         try {
-          window.localStorage.setItem(preferredNamePromptStorageKey(accountSession.phoneE164), '1')
+          window.localStorage.setItem(preferredNamePromptStorageKey(accountSession.phoneE164 || savedEmail), '1')
         } catch {
           // Ignore storage failures.
         }
@@ -12478,7 +12481,7 @@ function App() {
                   <button
                     className="text-action-link"
                     type="button"
-                    onClick={() => dismissPreferredNamePrompt(accountSession?.phoneE164 || '')}
+                    onClick={() => dismissPreferredNamePrompt(accountSession?.phoneE164 || accountSession?.copyEmail || '')}
                   >
                     Not now
                   </button>
@@ -12505,7 +12508,7 @@ function App() {
                 {accountHome && (
                   <>
                     <p className="account-signed-in">
-                      Signed in as {formatPhoneNumberDisplay(accountSession.phoneE164)} ·{' '}
+                      Signed in as {accountSession.phoneE164 ? formatPhoneNumberDisplay(accountSession.phoneE164) : accountSession.copyEmail} ·{' '}
                       <button className="text-action-link" type="button" onClick={() => void signOutAccount()}>
                         Sign out
                       </button>
@@ -17197,7 +17200,9 @@ function App() {
                 )}
                 {accountSession && !compactFirstSend ? (
                   <p className="account-confirmed">
-                    ✓ Phone confirmed: {formatPhoneNumberDisplay(accountSession.phoneE164).replace(/^\+1 /, '')}
+                    {accountSession.phoneE164
+                      ? `✓ Phone confirmed: ${formatPhoneNumberDisplay(accountSession.phoneE164).replace(/^\+1 /, '')}`
+                      : `✓ Email confirmed: ${accountSession.copyEmail}`}
                   </p>
                 ) : null}
                 {renderSendAccountGate()}
