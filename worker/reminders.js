@@ -294,10 +294,12 @@ export const createD1ReminderDb = (d1) => ({
         contact_email TEXT,
         contact_phone TEXT,
         paused INTEGER NOT NULL DEFAULT 0,
+        source TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       )`,
     ).run()
+    await d1.prepare(`ALTER TABLE reminders ADD COLUMN source TEXT`).run().catch(() => {})
     await d1.prepare(`CREATE INDEX IF NOT EXISTS idx_reminders_user ON reminders (user_id, created_at)`).run()
     await d1.prepare(`CREATE INDEX IF NOT EXISTS idx_reminders_month_day ON reminders (month, day)`).run()
     await d1.prepare(
@@ -365,10 +367,10 @@ export const createD1ReminderDb = (d1) => ({
   insertStatement(row) {
     return d1.prepare(
       `INSERT INTO reminders (
-        id, user_id, name, occasion, month, day, year, contact_email, contact_phone, paused, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, user_id, name, occasion, month, day, year, contact_email, contact_phone, paused, source, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(row.id, row.userId, row.name, row.occasion, row.month, row.day, row.year, row.email || null, row.phone || null, row.paused ? 1 : 0, row.createdAt, row.updatedAt)
+      .bind(row.id, row.userId, row.name, row.occasion, row.month, row.day, row.year, row.email || null, row.phone || null, row.paused ? 1 : 0, row.source === 'import' ? 'import' : 'add', row.createdAt, row.updatedAt)
   },
   updateStatement(userId, id, patch) {
     return d1.prepare(
@@ -466,7 +468,7 @@ export const addReminder = async (db, userId, raw) => {
   const active = reminders.filter((row) => !row.paused).length
   const paused = active >= remindCap(settings) ? 1 : 0
   const stamp = nowIso()
-  await db.insertReminder({ id: crypto.randomUUID(), userId, ...item, paused, createdAt: stamp, updatedAt: stamp })
+  await db.insertReminder({ id: crypto.randomUUID(), userId, ...item, paused, source: 'add', createdAt: stamp, updatedAt: stamp })
   if (!(await db.getSettings(userId))) await db.saveSettings(userId, settings)
   return getReminderState(db, userId)
 }
@@ -519,7 +521,7 @@ export const importReminders = async (db, userId, rawItems) => {
     if (turnOn && active >= cap) turnOn = false
     if (turnOn) active += 1
     const stamp = nowIso()
-    const row = { id: crypto.randomUUID(), userId, ...item, paused: turnOn ? 0 : 1, createdAt: stamp, updatedAt: stamp }
+    const row = { id: crypto.randomUUID(), userId, ...item, paused: turnOn ? 0 : 1, source: 'import', createdAt: stamp, updatedAt: stamp }
     inserts.push(row)
     owned.push(row)
     added += 1

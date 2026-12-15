@@ -98,6 +98,9 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
 export const formatBremLine = ({ visits = 0, starts = 0, cards = 0, sent = 0, accounts = 0, purchases = 0, cents = 0 } = {}) =>
   `Birthday Reminders: ${plural(visits, 'visit')}, ${starts} started a card, ${plural(cards, 'card')} created, ${sent} sent, ${plural(accounts, 'new account')}, ${money(cents / 100)} from ${plural(purchases, 'purchase')}`
 
+export const formatRemindersLine = ({ added = 0, imported = 0 } = {}) =>
+  `Reminders: ${added} added, ${imported} imported`
+
 const PERIODS = {
   daily: { title: 'daily report', word: 'today' },
   weekly: { title: 'weekly report', word: 'this week' },
@@ -145,12 +148,13 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
   const db = env.ACCOUNT_DB
   if (!db) throw new Error('Account database is not available.')
   try { await ensurePartnerEvents(db) } catch (error) { console.error('partner events table failed', error) }
+  try { await db.prepare(`ALTER TABLE reminders ADD COLUMN source TEXT`).run() } catch { /* The column is already there, or reminders are not set up yet. */ }
   const period = PERIODS[kind] || PERIODS.daily
   const start = dayStartUtc(startDay).toISOString()
   const end = dayStartUtc(nextDayKey(endDay)).toISOString()
   const range = [start, end]
 
-  const [funnelRows, cardRows, accountRows, deliveryRows, failedRows, paymentRows, printRows, adRows, errorRows, occasionRows, reviewRows, bremEventRows, bremCardRows, testTotalsRows] =
+  const [funnelRows, cardRows, accountRows, deliveryRows, failedRows, paymentRows, printRows, adRows, errorRows, occasionRows, reviewRows, bremEventRows, bremCardRows, reminderRows, testTotalsRows] =
     await Promise.all([
       rows(
         db,
@@ -226,6 +230,14 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
              OR lower(COALESCE(traffic_source, '')) IN ('brem', 'brem-rem', 'brem-move')
              OR landing_path LIKE '/welcome/brem%'
              OR landing_path LIKE '/welcome/reminders%')`,
+        range,
+      ),
+      rows(
+        db,
+        `SELECT
+           SUM(CASE WHEN source = 'import' THEN 1 ELSE 0 END) AS imported,
+           SUM(CASE WHEN source = 'import' THEN 0 ELSE 1 END) AS added
+         FROM reminders WHERE created_at >= ? AND created_at < ?`,
         range,
       ),
       rows(
@@ -307,6 +319,10 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
     ['Revenue', `${money(Number(payment.cents || 0) / 100)} from ${Number(payment.n || 0)} credit purchase${Number(payment.n) === 1 ? '' : 's'}`],
     ['Cards created', String(Number(cardRows[0]?.n || 0))],
     ['New accounts', String(Number(accountRows[0]?.n || 0))],
+    ['Reminders', formatRemindersLine({
+      added: Number(reminderRows[0]?.added || 0),
+      imported: Number(reminderRows[0]?.imported || 0),
+    }).replace(/^Reminders: /, '')],
     ['Cards sent', `${cardsSent} (email ${Number(sent.email?.deliveries || 0)}, text ${Number(sent.text?.deliveries || 0)} deliveries)`],
     [
       'Printed card orders',

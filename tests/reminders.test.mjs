@@ -99,8 +99,11 @@ test('a birthday reminder email shows six birthday cards and a clear invitation'
   assert.equal(due[0].subject, 'Mindy Gaemi turns 59 tomorrow')
   assert.equal(due[0].channel, 'email')
   assert.equal((due[0].html.match(/birthday-cards\/img\/[^"]+\.jpg/g) || []).length, 6)
-  assert.match(due[0].html, /Make Mindy a birthday card/)
-  assert.match(due[0].html, /June 1/)
+  assert.match(due[0].html, /Make Mindy a personalized birthday card/)
+  assert.match(due[0].html, /June 1\. Make Mindy a custom birthday card\. It only takes a minute\./)
+  assert.doesNotMatch(due[0].html, /already filled in/)
+  assert.match(due[0].html, /A few birthday card samples/)
+  assert.match(due[0].html, /GreetingCardUniverse\.com/)
   assert.doesNotMatch(due[0].subject, /is tomorrow/)
   for (const occasion of ['Birthday', 'Anniversary', 'Work anniversary', 'Sympathy', 'Graduation', 'Retirement', 'Thank you']) {
     const gallery = samplesForOccasion(occasion)
@@ -117,8 +120,18 @@ test('a birthday reminder email shows six birthday cards and a clear invitation'
     stop: '',
   })
   assert.match(sympathy.subject, /sympathy is tomorrow/)
+  assert.match(sympathy.html, /March 23\. Make Mindy a custom sympathy card\. It only takes a minute\./)
   assert.match(sympathy.html, /sympathy-cards\/img\//)
   assert.doesNotMatch(sympathy.html, /birthday-cards/)
+})
+
+test('a typed date is marked added, and a file date is marked imported', async () => {
+  const db = createMemoryReminderDb()
+  await addReminder(db, 'user-7', { name: 'Ada', occasion: 'Birthday', month: 3, day: 2 })
+  await importReminders(db, 'user-7', [{ name: 'Bea', occasion: 'Work anniversary', month: 4, day: 5 }])
+  const saved = await db.listReminders('user-7')
+  assert.equal(saved.find((row) => row.name === 'Ada').source, 'add')
+  assert.equal(saved.find((row) => row.name === 'Bea').source, 'import')
 })
 
 test('a text number is kept only while the yearly plan is on', async () => {

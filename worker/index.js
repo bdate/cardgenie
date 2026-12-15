@@ -9225,7 +9225,7 @@ const REVIEW_FOLLOWUP_MAX_DAYS = 7
 const REVIEW_FOLLOWUP_BATCH = 20
 const REVIEW_FOLLOWUP_SENT_PREFIX = 'review-followup:sent:'
 const REVIEW_FOLLOWUP_OPTOUT_PREFIX = 'review-followup:optout:'
-const GCU_MAILING_ADDRESS = 'Card Genie by Greeting Card Universe · 154 East Prospect Avenue, Suite B · Danville, CA 94526'
+const GCU_MAILING_ADDRESS = 'Card Genie by GreetingCardUniverse.com · 154 East Prospect Avenue, Suite B · Danville, CA 94526'
 
 const signReviewOptOut = async (env, userId) => {
   const secret = String(env.REVIEW_EMAIL_SECRET || '').trim()

@@ -1,5 +1,5 @@
 const ASSET_BASE = 'https://www.card-genie.com'
-const MAILING = 'Card Genie by Greeting Card Universe · 154 East Prospect Avenue, Suite B · Danville, CA 94526'
+const MAILING = 'Card Genie by GreetingCardUniverse.com · 154 East Prospect Avenue, Suite B · Danville, CA 94526'
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 
 const files = {
@@ -21,21 +21,21 @@ const files = {
 }
 
 const galleries = {
-  birthday: { folder: 'birthday-cards', caption: 'A few birthday cards', files: files.birthday },
-  anniversary: { folder: 'anniversary-cards', caption: 'A few anniversary cards', files: files.anniversary },
-  congratulations: { folder: 'congratulations-cards', caption: 'A few celebration cards', files: files.congratulations },
-  sympathy: { folder: 'sympathy-cards', caption: 'A few sympathy cards', files: files.sympathy },
-  graduation: { folder: 'graduation-cards', caption: 'A few graduation cards', files: files.graduation },
-  retirement: { folder: 'retirement-cards', caption: 'A few retirement cards', files: files.retirement },
-  'thank-you': { folder: 'thank-you-cards', caption: 'A few thank-you cards', files: files['thank-you'] },
-  wedding: { folder: 'wedding-cards', caption: 'A few wedding cards', files: files.wedding },
-  'get-well': { folder: 'get-well-cards', caption: 'A few get-well cards', files: files['get-well'] },
-  christmas: { folder: 'christmas-cards', caption: 'A few Christmas cards', files: files.christmas },
-  'valentines-day': { folder: 'valentines-day-cards', caption: 'A few Valentine cards', files: files['valentines-day'] },
-  'mothers-day': { folder: 'mothers-day-cards', caption: 'A few Mother’s Day cards', files: files['mothers-day'] },
-  'fathers-day': { folder: 'fathers-day-cards', caption: 'A few Father’s Day cards', files: files['fathers-day'] },
-  'new-baby': { folder: 'new-baby-cards', caption: 'A few new-baby cards', files: files['new-baby'] },
-  invitations: { folder: 'invitations', caption: 'A few invitations', files: files.invitations },
+  birthday: { folder: 'birthday-cards', caption: 'A few birthday card samples', files: files.birthday },
+  anniversary: { folder: 'anniversary-cards', caption: 'A few anniversary card samples', files: files.anniversary },
+  congratulations: { folder: 'congratulations-cards', caption: 'A few celebration card samples', files: files.congratulations },
+  sympathy: { folder: 'sympathy-cards', caption: 'A few sympathy card samples', files: files.sympathy },
+  graduation: { folder: 'graduation-cards', caption: 'A few graduation card samples', files: files.graduation },
+  retirement: { folder: 'retirement-cards', caption: 'A few retirement card samples', files: files.retirement },
+  'thank-you': { folder: 'thank-you-cards', caption: 'A few thank-you card samples', files: files['thank-you'] },
+  wedding: { folder: 'wedding-cards', caption: 'A few wedding card samples', files: files.wedding },
+  'get-well': { folder: 'get-well-cards', caption: 'A few get-well card samples', files: files['get-well'] },
+  christmas: { folder: 'christmas-cards', caption: 'A few Christmas card samples', files: files.christmas },
+  'valentines-day': { folder: 'valentines-day-cards', caption: 'A few Valentine card samples', files: files['valentines-day'] },
+  'mothers-day': { folder: 'mothers-day-cards', caption: 'A few Mother’s Day card samples', files: files['mothers-day'] },
+  'fathers-day': { folder: 'fathers-day-cards', caption: 'A few Father’s Day card samples', files: files['fathers-day'] },
+  'new-baby': { folder: 'new-baby-cards', caption: 'A few new-baby card samples', files: files['new-baby'] },
+  invitations: { folder: 'invitations', caption: 'A few invitation samples', files: files.invitations },
 }
 
 const matchers = [
@@ -105,7 +105,6 @@ export const buildReminderEmail = ({ reminder, offset, eventYear, link, stop, as
   const age = birthdayAge(reminder, eventYear)
   const first = shortName(name)
   const date = monthDay(reminder?.month, reminder?.day)
-  const sympathy = /sympathy|condolence/i.test(occasion)
   const gallery = samplesForOccasion(occasion)
   const origin = String(assetBase || ASSET_BASE).replace(/\/$/, '')
   const samples = gallery.files.slice(0, 6).map((file) => ({
@@ -114,11 +113,8 @@ export const buildReminderEmail = ({ reminder, offset, eventYear, link, stop, as
   }))
   const subject = age ? `${name} turns ${age} ${when}` : `${name}'s ${lower} is ${when}`
   const headline = subject
-  const detail = sympathy
-    ? `${date ? `${date}. ` : ''}A short card can say you’re thinking of ${first}.`
-    : `${date ? `${date}. ` : ''}Make ${first} a ${lower} card. It takes a minute, and ${first}’s name is already filled in.`
-  const article = /^[aeiou]/i.test(lower) ? 'an' : 'a'
-  const buttonText = sympathy ? 'Make a sympathy card' : `Make ${first} ${article} ${lower} card`
+  const detail = `${date ? `${date}. ` : ''}Make ${first} a custom ${lower} card. It only takes a minute.`
+  const buttonText = `Make ${first} a personalized ${lower} card`
   const text = [
     `${headline}.`,
     '',
@@ -134,7 +130,7 @@ export const buildReminderEmail = ({ reminder, offset, eventYear, link, stop, as
     MAILING,
   ].join('\n')
   const rowHtml = [0, 1].map((row) => `<tr>${samples.slice(row * 3, row * 3 + 3).map((sample) => `<td width="33%" valign="top" style="padding:6px;"><a href="${esc(link)}" style="text-decoration:none;"><img src="${esc(sample.src)}" width="168" alt="${esc(sample.alt)}" style="width:100%;max-width:168px;height:auto;border:0;border-radius:12px;display:block;"></a></td>`).join('')}</tr>`).join('')
-  const html = `<div style="margin:0;padding:24px 12px;background:#f4efe8;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:18px;border-collapse:separate;"><tr><td style="padding:28px 28px 6px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;color:#24312b;">${esc(headline)}</td></tr><tr><td style="padding:8px 28px 18px;font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#3d4a43;">${esc(detail)}</td></tr><tr><td style="padding:0 28px 22px;"><a href="${esc(link)}" style="display:inline-block;padding:14px 22px;background:#f59e33;color:#ffffff;text-decoration:none;border-radius:12px;font-family:Arial,sans-serif;font-size:16px;font-weight:700;">${esc(buttonText)}</a></td></tr><tr><td style="padding:0 28px 4px;font-family:Arial,sans-serif;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#68756b;">${esc(gallery.caption)}</td></tr><tr><td style="padding:4px 18px 18px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">${rowHtml}</table></td></tr><tr><td style="padding:4px 28px 8px;font-family:Arial,sans-serif;font-size:14px;line-height:1.5;">${stop ? `<a href="${esc(stop)}" style="color:#68756b;">Stop these emails</a>` : '<span style="color:#68756b;">You can turn these off in your Card Genie account.</span>'}</td></tr><tr><td style="padding:0 28px 26px;font-family:Arial,sans-serif;font-size:12px;line-height:1.5;color:#8a948c;">Card Genie by Greeting Card Universe<br>154 East Prospect Avenue, Suite B · Danville, CA 94526</td></tr></table></div>`
+  const html = `<div style="margin:0;padding:24px 12px;background:#f4efe8;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:18px;border-collapse:separate;"><tr><td style="padding:28px 28px 6px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;color:#24312b;">${esc(headline)}</td></tr><tr><td style="padding:8px 28px 18px;font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#3d4a43;">${esc(detail)}</td></tr><tr><td style="padding:0 28px 22px;"><a href="${esc(link)}" style="display:inline-block;padding:14px 22px;background:#f59e33;color:#ffffff;text-decoration:none;border-radius:12px;font-family:Arial,sans-serif;font-size:16px;font-weight:700;">${esc(buttonText)}</a></td></tr><tr><td style="padding:0 28px 4px;font-family:Arial,sans-serif;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#68756b;">${esc(gallery.caption)}</td></tr><tr><td style="padding:4px 18px 18px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">${rowHtml}</table></td></tr><tr><td style="padding:4px 28px 8px;font-family:Arial,sans-serif;font-size:14px;line-height:1.5;">${stop ? `<a href="${esc(stop)}" style="color:#68756b;">Stop these emails</a>` : '<span style="color:#68756b;">You can turn these off in your Card Genie account.</span>'}</td></tr><tr><td style="padding:0 28px 26px;font-family:Arial,sans-serif;font-size:12px;line-height:1.5;color:#8a948c;">Card Genie by GreetingCardUniverse.com<br>154 East Prospect Avenue, Suite B · Danville, CA 94526</td></tr></table></div>`
   return { subject, text, html, samples }
 }
 

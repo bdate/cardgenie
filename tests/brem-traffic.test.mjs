@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import ts from 'typescript'
 import { recordPartnerEvent } from '../worker/partner-traffic.js'
-import { formatBremLine } from '../worker/daily-report.js'
+import { formatBremLine, formatRemindersLine } from '../worker/daily-report.js'
 
 const output = ts.transpileModule(readFileSync(new URL('../src/trafficAttribution.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023 },
@@ -76,6 +76,11 @@ test('a Birthday Reminders visit is counted once per person per day', async () =
   }), true)
   const paid = db.prepare(`SELECT amount_cents FROM partner_events WHERE event = 'purchase'`).get()
   assert.equal(paid.amount_cents, 500)
+})
+
+test('the report line counts reminders added and imported', () => {
+  assert.equal(formatRemindersLine({ added: 3, imported: 120 }), 'Reminders: 3 added, 120 imported')
+  assert.equal(formatRemindersLine(), 'Reminders: 0 added, 0 imported')
 })
 
 test('the report line names visits and the steps that follow', () => {
