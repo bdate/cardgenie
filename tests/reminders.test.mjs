@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { monthDaysDue, sendingIds } from '../worker/reminder-dates.js'
 import { buildReminderEmail, samplesForOccasion } from '../worker/reminder-email.js'
-import { addReminder, collectDueReminders, createMemoryReminderDb, importReminders, saveReminderSettings, updateReminder } from '../worker/reminders.js'
+import { activateReminderPlan, addReminder, collectDueReminders, createMemoryReminderDb, importReminders, saveReminderSettings, updateReminder } from '../worker/reminders.js'
 import { existsSync } from 'node:fs'
 
 test('February 29 is reminded on February 28 in a common year', () => {
@@ -129,4 +129,45 @@ test('a text number is kept only while the yearly plan is on', async () => {
   const free = createMemoryReminderDb()
   const ignored = await saveReminderSettings(free, 'user-2', { notifyPhone: '9255550199' })
   assert.equal(ignored.settings.notifyPhone, '')
+})
+
+test('a 500-date plan keeps more than 100 dates turned on', async () => {
+  const db = createMemoryReminderDb()
+  await activateReminderPlan(db, 'user-5', 'pi_500', 500)
+  const items = Array.from({ length: 101 }, (_, index) => ({
+    name: `Person ${index}`,
+    occasion: 'Birthday',
+    month: (index % 12) + 1,
+    day: (index % 28) + 1,
+  }))
+  const saved = await importReminders(db, 'user-5', items)
+  assert.equal(saved.limit, 500)
+  assert.equal(saved.reminders.filter((row) => !row.paused).length, 101)
+})
+
+test('a cellphone reminder uses one chosen day, while email can use another', async () => {
+  const db = createMemoryReminderDb()
+  await db.rememberUser({ id: 'user-6', email: 'alex@example.com', phone: '6045550100' })
+  await activateReminderPlan(db, 'user-6', 'pi_100', 100)
+  await addReminder(db, 'user-6', { name: 'Alex', occasion: 'Birthday', month: 6, day: 1, year: 1990 })
+  const saved = await saveReminderSettings(db, 'user-6', {
+    textEnabled: true,
+    textConsent: true,
+    textLead: 7,
+    leadDayBefore: true,
+    leadWeekBefore: false,
+    leadDayOf: false,
+    notifyPhone: '6045550100',
+  })
+  assert.equal(saved.settings.textLead, 7)
+  const rejected = await saveReminderSettings(db, 'user-6', { textLead: 3 })
+  assert.match(rejected.error, /one day/)
+  const options = {
+    cardUrl: () => 'https://www.card-genie.com/?create=1',
+    unsubscribeUrl: async () => '',
+  }
+  const dayBefore = await collectDueReminders(db, new Date('2026-05-31T15:00:00Z'), options)
+  assert.deepEqual(dayBefore.map((item) => item.channel), ['email'])
+  const weekBefore = await collectDueReminders(db, new Date('2026-05-25T16:00:00Z'), options)
+  assert.deepEqual(weekBefore.map((item) => item.channel), ['text'])
 })

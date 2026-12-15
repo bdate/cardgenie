@@ -15089,7 +15089,16 @@ function App() {
               <div className="panel-heading">
                 <div>
                   <h2 id="reminders-heading">{onRemindersPlan ? 'Yearly plan' : 'My Reminders'}</h2>
-                  <p>{onRemindersPlan ? 'See what you get for $10 a year.' : 'Birthdays, anniversaries, and the other dates you want remembered.'}</p>
+                  <p>
+                    {onRemindersPlan ? (
+                      <>
+                        $10 per year (less than $1 a month) for 100 dates.
+                        <span className="reminders-plan-line">$24 per year ($2 a month) for 500 dates.</span>
+                      </>
+                    ) : (
+                      'Birthdays, anniversaries, and the other dates you want remembered.'
+                    )}
+                  </p>
                 </div>
                 <a className="secondary-button account-back" href={onRemindersPlan ? '/reminders' : '/account'}>{onRemindersPlan ? 'Back to reminders' : 'Back to account'}</a>
               </div>

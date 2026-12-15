@@ -1,7 +1,13 @@
 export const FREE_REMINDER_LIMIT = 25
 export const PAID_REMINDER_LIMIT = 100
+export const PLUS_REMINDER_LIMIT = 500
 export const REMINDER_PLAN_CENTS = 1000
+export const REMINDER_PLUS_CENTS = 2400
 export const REMINDER_PLAN_CREDITS = 5
+export const REMINDER_PLANS = {
+  100: { id: '100', cents: REMINDER_PLAN_CENTS, limit: PAID_REMINDER_LIMIT, credits: REMINDER_PLAN_CREDITS },
+  500: { id: '500', cents: REMINDER_PLUS_CENTS, limit: PLUS_REMINDER_LIMIT, credits: REMINDER_PLAN_CREDITS },
+}
 export const REMINDER_ZONES = {
   'America/Los_Angeles': 'Pacific',
   'America/Denver': 'Mountain',
@@ -22,8 +28,17 @@ export const planIsActive = (planUntil, now = Date.now()) => {
   return Number.isFinite(time) && time > now
 }
 
-export const storageLimit = (planUntil, now) =>
-  planIsActive(planUntil, now) ? PAID_REMINDER_LIMIT : FREE_REMINDER_LIMIT
+export const reminderPlanById = (id) => REMINDER_PLANS[String(id || '')] || null
+
+export const storageLimit = (planUntil, planLimit, now) => {
+  if (!planIsActive(planUntil, now)) return FREE_REMINDER_LIMIT
+  return Number(planLimit) === PLUS_REMINDER_LIMIT ? PLUS_REMINDER_LIMIT : PAID_REMINDER_LIMIT
+}
+
+export const textLeadOffset = (settings) => {
+  const lead = Number(settings?.textLead)
+  return lead === 0 || lead === 7 ? lead : 1
+}
 
 export const zonedParts = (now, timeZone) => {
   const parts = Object.fromEntries(

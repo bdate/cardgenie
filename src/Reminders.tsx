@@ -12,6 +12,7 @@ type Settings = {
   leadWeekBefore: boolean
   textEnabled: boolean
   textHour: number
+  textLead: number
   timeZone: string
   emailOptOut: boolean
 }
@@ -253,18 +254,41 @@ export default function RemindersPanel({
           </ul>
         </article>
         <article className="reminders-plan-column is-yearly">
-          <h3>Yearly</h3>
-          <p className="reminders-plan-price">$10 a year</p>
+          <h3>100 dates</h3>
+          <p className="reminders-plan-price">
+            $10 per year
+            <span className="reminders-plan-month">less than $1 a month</span>
+          </p>
           <ul>
             <li><span aria-hidden="true">✓</span> Email reminders for 100 dates</li>
-            <li><span aria-hidden="true">✓</span> Cellphone reminders</li>
+            <li><span aria-hidden="true">✓</span> Cellphone reminders, one day</li>
             <li><span aria-hidden="true">✓</span> 5 credits to send a card</li>
             <li><span aria-hidden="true">✓</span> Every date stays saved</li>
           </ul>
-          {state?.planActive ? (
-            <p className="reminders-plan-note">{planDate ? `Your yearly plan is on through ${planDate}.` : 'Your yearly plan is on.'}</p>
+          {state?.planActive && state.limit === 100 ? (
+            <p className="reminders-plan-note">{planDate ? `This plan is on through ${planDate}.` : 'This plan is on.'}</p>
+          ) : state?.planActive && state.limit === 500 ? (
+            <p className="reminders-plan-note">Your 500-date plan covers this.</p>
           ) : (
-            <button className="primary-button" type="button" disabled={Boolean(busy) || !state} onClick={() => void startPlan()}>{busy === 'Checkout' ? 'Opening checkout…' : 'Get the yearly plan · $10'}</button>
+            <button className="primary-button" type="button" disabled={Boolean(busy) || !state} onClick={() => void startPlan('100')}>{busy === 'Checkout' ? 'Opening checkout…' : 'Get this plan'}</button>
+          )}
+        </article>
+        <article className="reminders-plan-column is-yearly is-plus">
+          <h3>500 dates</h3>
+          <p className="reminders-plan-price">
+            $24 per year
+            <span className="reminders-plan-month">$2 a month</span>
+          </p>
+          <ul>
+            <li><span aria-hidden="true">✓</span> Email reminders for 500 dates</li>
+            <li><span aria-hidden="true">✓</span> Cellphone reminders, one day</li>
+            <li><span aria-hidden="true">✓</span> 5 credits to send a card</li>
+            <li><span aria-hidden="true">✓</span> Every date stays saved</li>
+          </ul>
+          {state?.planActive && state.limit === 500 ? (
+            <p className="reminders-plan-note">{planDate ? `This plan is on through ${planDate}.` : 'This plan is on.'}</p>
+          ) : (
+            <button className="primary-button" type="button" disabled={Boolean(busy) || !state} onClick={() => void startPlan('500')}>{busy === 'Checkout' ? 'Opening checkout…' : 'Get this plan'}</button>
           )}
         </article>
       </div>
@@ -282,7 +306,7 @@ export default function RemindersPanel({
     {!state ? <p>Loading your dates…</p> : <>
       <div className="reminders-settings">
         <fieldset>
-          <legend>When should we remind you?</legend>
+          <legend>When should we email you?</legend>
           <label><input type="checkbox" checked={state.settings.leadWeekBefore} onChange={(event) => saveSettings({ leadWeekBefore: event.target.checked })} /> 7 days before</label>
           <label><input type="checkbox" checked={state.settings.leadDayBefore} onChange={(event) => saveSettings({ leadDayBefore: event.target.checked })} /> The day before</label>
           <label><input type="checkbox" checked={state.settings.leadDayOf} onChange={(event) => saveSettings({ leadDayOf: event.target.checked })} /> The day itself</label>
@@ -293,7 +317,7 @@ export default function RemindersPanel({
               {zones.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
-          <label>Text time
+          <label className={state.planActive ? undefined : 'reminders-locked'}>Text time
             <select value={state.settings.textHour} disabled={!state.planActive} onChange={(event) => saveSettings({ textHour: Number(event.target.value) })}>
               <option value={9}>Morning, about 9</option>
               <option value={13}>Afternoon, about 1</option>
@@ -304,11 +328,9 @@ export default function RemindersPanel({
         <label>Email the reminder to
           <input type="email" value={state.settings.notifyEmail} placeholder="you@example.com" onChange={(event) => setState({ ...state, settings: { ...state.settings, notifyEmail: event.target.value } })} onBlur={(event) => saveSettings({ notifyEmail: event.target.value })} />
         </label>
+        {!state.planActive && <p className="reminders-plan-note">Only available with a yearly plan.</p>}
         <label className={state.planActive ? undefined : 'reminders-locked'}>
-          <span>
-            Text the reminder to
-            {!state.planActive && <>{' '}<span className="reminders-plan-rest">(upgrade needed)</span></>}
-          </span>
+          Text the reminder to
           <input
             type="tel"
             inputMode="tel"
@@ -324,17 +346,29 @@ export default function RemindersPanel({
             }}
           />
         </label>
-        {state.planActive && (
-          <label className="reminders-consent">
-            <input type="checkbox" checked={textConsent || state.settings.textEnabled} onChange={(event) => { setTextConsent(event.target.checked); if (!event.target.checked) saveSettings({ textEnabled: false, textConsent: false }) }} />
-            Text me these reminders. Message and data rates may apply. Reply STOP to opt out.
-          </label>
-        )}
+        <fieldset className={state.planActive ? undefined : 'reminders-locked'} disabled={!state.planActive}>
+          <legend>When should we text you?</legend>
+          <label><input type="radio" name="text-lead" checked={state.settings.textLead === 7} onChange={() => saveSettings({ textLead: 7 })} /> A week before</label>
+          <label><input type="radio" name="text-lead" checked={state.settings.textLead === 1} onChange={() => saveSettings({ textLead: 1 })} /> The day before</label>
+          <label><input type="radio" name="text-lead" checked={state.settings.textLead === 0} onChange={() => saveSettings({ textLead: 0 })} /> The day itself</label>
+        </fieldset>
+        <label className={state.planActive ? 'reminders-consent' : 'reminders-consent reminders-locked'}>
+          <input type="checkbox" checked={textConsent || state.settings.textEnabled} disabled={!state.planActive} onChange={(event) => { setTextConsent(event.target.checked); if (!event.target.checked) saveSettings({ textEnabled: false, textConsent: false }) }} />
+          <span>
+            Text me these reminders.{' '}
+            <span className="reminders-consent-rest">Message and data rates may apply.</span>{' '}
+            <span className="reminders-consent-rest">Reply STOP to opt out.</span>
+          </span>
+        </label>
         {state.planActive && !state.settings.textEnabled && <button className="secondary-button" type="button" disabled={Boolean(busy) || !textConsent} onClick={() => saveSettings({ textEnabled: true, textConsent: true })}>{busy === 'Saving' ? 'Saving…' : 'Turn on text reminders'}</button>}
         {!state.planActive && (
           <div className="reminders-plan-offer">
-            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>Get the yearly plan · $10</button>
-            <p className="reminders-plan-note">Upgrade from 25 to 100 events, and the ability to receive cellphone reminders.</p>
+            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>See yearly plans</button>
+            <p className="reminders-plan-note">
+              $10 per year (less than $1 a month) for 100 dates.
+              <span className="reminders-plan-line">$24 per year ($2 a month) for 500.</span>
+              <span className="reminders-plan-line">Both include cellphone reminders.</span>
+            </p>
           </div>
         )}
         {planDate && <p>The yearly plan is on through {planDate}. If it lapses, every date stays saved, texts stop, and email continues for the first 25 that are still on.</p>}
@@ -404,8 +438,12 @@ export default function RemindersPanel({
             </p>
             {!state.planActive && (
               <div className="reminders-plan-offer">
-                <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>Get the yearly plan · $10</button>
-                <p className="reminders-plan-note">Upgrade from 25 to 100 events, and the ability to receive cellphone reminders.</p>
+            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>See yearly plans</button>
+            <p className="reminders-plan-note">
+              $10 per year (less than $1 a month) for 100 dates.
+              <span className="reminders-plan-line">$24 per year ($2 a month) for 500.</span>
+              <span className="reminders-plan-line">Both include cellphone reminders.</span>
+            </p>
               </div>
             )}
             <p>{checked} will remind you.</p>
@@ -439,8 +477,12 @@ export default function RemindersPanel({
         <p>{state.reminders.length === 1 ? '1 date saved.' : `${state.reminders.length} dates saved.`} {state.reminders.filter((row) => !row.paused).length} of {state.limit} will email you.{state.planActive ? ' Texts go out too, if that’s on.' : state.reminders.filter((row) => !row.paused).length >= state.limit && state.reminders.some((row) => row.paused) ? ' Pause one to let another through.' : ''}</p>
         {!state.planActive && state.reminders.length > state.reminders.filter((row) => !row.paused).length && (
           <div className="reminders-plan-offer">
-            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>Get the yearly plan · $10</button>
-            <p className="reminders-plan-note">Upgrade from 25 to 100 events, and the ability to receive cellphone reminders.</p>
+            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>See yearly plans</button>
+            <p className="reminders-plan-note">
+              $10 per year (less than $1 a month) for 100 dates.
+              <span className="reminders-plan-line">$24 per year ($2 a month) for 500.</span>
+              <span className="reminders-plan-line">Both include cellphone reminders.</span>
+            </p>
           </div>
         )}
         {!shown.length && <p>{query.trim() ? 'No dates match that search.' : 'No dates yet. Add one above, or import a file.'}</p>}
@@ -465,11 +507,11 @@ export default function RemindersPanel({
     </>}
   </section>
 
-  async function startPlan() {
+  async function startPlan(plan: '100' | '500') {
     setBusy('Checkout')
     setError('')
     try {
-      const response = await fetch(apiUrl('/api/reminders/checkout'), { method: 'POST', headers: auth, body: '{}' })
+      const response = await fetch(apiUrl('/api/reminders/checkout'), { method: 'POST', headers: auth, body: JSON.stringify({ plan }) })
       const body = await response.json().catch(() => ({}))
       if (!response.ok || !body.url) throw new Error(body.error || 'Checkout is not available yet.')
       window.location.assign(body.url)

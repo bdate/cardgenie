@@ -1,7 +1,9 @@
 import {
   FREE_REMINDER_LIMIT,
   PAID_REMINDER_LIMIT,
+  PLUS_REMINDER_LIMIT,
   REMINDER_PLAN_CENTS,
+  REMINDER_PLUS_CENTS,
   REMINDER_ZONES,
   TEXT_HOURS,
   enabledOffsets,
@@ -11,6 +13,7 @@ import {
   reminderPhrase,
   sendingIds,
   storageLimit,
+  textLeadOffset,
   zoneWindows,
 } from './reminder-dates.js'
 import { buildReminderEmail } from './reminder-email.js'
@@ -25,6 +28,8 @@ const defaultSettings = () => ({
   leadWeekBefore: 0,
   textEnabled: 0,
   textHour: 9,
+  textLead: 1,
+  planLimit: null,
   timeZone: 'America/Los_Angeles',
   planUntil: null,
   planPaymentIntent: null,
@@ -85,8 +90,8 @@ const publicReminder = (row, sending) => ({
 
 const publicSettings = (settings, reminders) => {
   const active = planIsActive(settings.planUntil)
-  const limit = storageLimit(settings.planUntil)
-  const sending = sendingIds(reminders, active ? PAID_REMINDER_LIMIT : FREE_REMINDER_LIMIT)
+  const limit = storageLimit(settings.planUntil, settings.planLimit)
+  const sending = sendingIds(reminders, limit)
   return {
     settings: {
       notifyEmail: settings.notifyEmail || '',
@@ -96,6 +101,7 @@ const publicSettings = (settings, reminders) => {
       leadWeekBefore: Boolean(settings.leadWeekBefore),
       textEnabled: Boolean(settings.textEnabled) && active && !settings.textOptOut,
       textHour: TEXT_HOURS.includes(Number(settings.textHour)) ? Number(settings.textHour) : 9,
+      textLead: textLeadOffset(settings),
       timeZone: REMINDER_ZONES[settings.timeZone] ? settings.timeZone : 'America/Los_Angeles',
       emailOptOut: Boolean(settings.emailOptOut),
       textOptOut: Boolean(settings.textOptOut),
@@ -105,7 +111,9 @@ const publicSettings = (settings, reminders) => {
     limit,
     freeLimit: FREE_REMINDER_LIMIT,
     paidLimit: PAID_REMINDER_LIMIT,
+    plusLimit: PLUS_REMINDER_LIMIT,
     priceCents: REMINDER_PLAN_CENTS,
+    plusPriceCents: REMINDER_PLUS_CENTS,
     reminders: reminders.map((row) => publicReminder(row, sending.has(row.id))),
   }
 }
@@ -129,10 +137,15 @@ const cleanSettings = (raw, current) => {
     if (!TEXT_HOURS.includes(hour)) return { error: 'Choose morning, afternoon, or early evening.' }
     next.textHour = hour
   }
+  if ('textLead' in raw) {
+    const lead = Number(raw.textLead)
+    if (lead !== 0 && lead !== 1 && lead !== 7) return { error: 'Pick one day for text reminders.' }
+    next.textLead = lead
+  }
   if ('textEnabled' in raw) {
     const turningOn = Boolean(raw.textEnabled) && !current.textEnabled
     if (turningOn && !planIsActive(current.planUntil)) {
-      return { error: 'Text reminders are part of the $10 yearly plan.' }
+      return { error: 'Text reminders are part of a yearly plan.' }
     }
     if (turningOn && !raw.textConsent) {
       return { error: 'Check the box to agree to reminder texts before turning them on.' }
@@ -219,6 +232,8 @@ const mapSettings = (row) =>
         leadWeekBefore: row.lead_week_before,
         textEnabled: row.text_enabled,
         textHour: row.text_hour,
+        textLead: row.text_lead,
+        planLimit: row.plan_limit,
         timeZone: row.time_zone,
         planUntil: row.plan_until || null,
         planPaymentIntent: row.plan_payment_intent || null,
@@ -254,8 +269,10 @@ export const createD1ReminderDb = (d1) => ({
         lead_week_before INTEGER NOT NULL DEFAULT 0,
         text_enabled INTEGER NOT NULL DEFAULT 0,
         text_hour INTEGER NOT NULL DEFAULT 9,
+        text_lead INTEGER NOT NULL DEFAULT 1,
         time_zone TEXT NOT NULL DEFAULT 'America/Los_Angeles',
         plan_until TEXT,
+        plan_limit INTEGER,
         plan_payment_intent TEXT,
         email_opt_out INTEGER NOT NULL DEFAULT 0,
         text_opt_out INTEGER NOT NULL DEFAULT 0,
@@ -263,6 +280,8 @@ export const createD1ReminderDb = (d1) => ({
       )`,
     ).run()
     await d1.prepare(`ALTER TABLE reminder_settings ADD COLUMN notify_phone TEXT`).run().catch(() => {})
+    await d1.prepare(`ALTER TABLE reminder_settings ADD COLUMN text_lead INTEGER NOT NULL DEFAULT 1`).run().catch(() => {})
+    await d1.prepare(`ALTER TABLE reminder_settings ADD COLUMN plan_limit INTEGER`).run().catch(() => {})
     await d1.prepare(
       `CREATE TABLE IF NOT EXISTS reminders (
         id TEXT PRIMARY KEY,
@@ -297,9 +316,9 @@ export const createD1ReminderDb = (d1) => ({
   settingsStatement(userId, row) {
     return d1.prepare(
       `INSERT INTO reminder_settings (
-        user_id, notify_email, notify_phone, lead_day_of, lead_day_before, lead_week_before, text_enabled, text_hour,
-        time_zone, plan_until, plan_payment_intent, email_opt_out, text_opt_out, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        user_id, notify_email, notify_phone, lead_day_of, lead_day_before, lead_week_before, text_enabled, text_hour, text_lead,
+        time_zone, plan_until, plan_limit, plan_payment_intent, email_opt_out, text_opt_out, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET
         notify_email = excluded.notify_email,
         notify_phone = excluded.notify_phone,
@@ -308,8 +327,10 @@ export const createD1ReminderDb = (d1) => ({
         lead_week_before = excluded.lead_week_before,
         text_enabled = excluded.text_enabled,
         text_hour = excluded.text_hour,
+        text_lead = excluded.text_lead,
         time_zone = excluded.time_zone,
         plan_until = excluded.plan_until,
+        plan_limit = excluded.plan_limit,
         plan_payment_intent = excluded.plan_payment_intent,
         email_opt_out = excluded.email_opt_out,
         text_opt_out = excluded.text_opt_out,
@@ -324,8 +345,10 @@ export const createD1ReminderDb = (d1) => ({
         row.leadWeekBefore ? 1 : 0,
         row.textEnabled ? 1 : 0,
         row.textHour,
+        textLeadOffset(row),
         row.timeZone,
         row.planUntil || null,
+        Number(row.planLimit) === PLUS_REMINDER_LIMIT ? PLUS_REMINDER_LIMIT : Number(row.planLimit) === PAID_REMINDER_LIMIT ? PAID_REMINDER_LIMIT : null,
         row.planPaymentIntent || null,
         row.emailOptOut ? 1 : 0,
         row.textOptOut ? 1 : 0,
@@ -428,12 +451,12 @@ export const saveReminderSettings = async (db, userId, raw) => {
   return getReminderState(db, userId)
 }
 
-const remindCap = (settings) => storageLimit(settings.planUntil)
+const remindCap = (settings) => storageLimit(settings.planUntil, settings.planLimit)
 
 const remindCapError = (settings) =>
   planIsActive(settings.planUntil)
-    ? 'The yearly plan reminds you about 100 dates. Pause one to turn another on.'
-    : 'The free plan reminds you about 25 dates. Pause one, or get the yearly plan for 100.'
+    ? `This plan reminds you about ${remindCap(settings)} dates. Pause one to turn another on.`
+    : 'The free plan reminds you about 25 dates. Pause one, or get a yearly plan for 100 or 500.'
 
 export const addReminder = async (db, userId, raw) => {
   const item = cleanReminderInput(raw)
@@ -509,12 +532,13 @@ export const importReminders = async (db, userId, rawItems) => {
   return { ...(await getReminderState(db, userId)), added, already, leftOut: 0 }
 }
 
-export const activateReminderPlan = async (db, userId, paymentIntent) => {
+export const activateReminderPlan = async (db, userId, paymentIntent, planLimit = PAID_REMINDER_LIMIT) => {
   const { settings } = await loadOwned(db, userId)
   const start = Math.max(Date.now(), Date.parse(settings.planUntil || '') || 0)
   const until = new Date(start)
   until.setUTCFullYear(until.getUTCFullYear() + 1)
   settings.planUntil = until.toISOString()
+  settings.planLimit = Number(planLimit) === PLUS_REMINDER_LIMIT ? PLUS_REMINDER_LIMIT : PAID_REMINDER_LIMIT
   settings.planPaymentIntent = paymentIntent || settings.planPaymentIntent
   await db.saveSettings(userId, settings)
   return settings.planUntil
@@ -556,11 +580,12 @@ export const collectDueReminders = async (db, now, { cardUrl, unsubscribeUrl, as
     for (const row of rows) {
       const owned = seenUsers.get(row.userId)
       if (!owned || owned.settings.timeZone !== window.timeZone) continue
-      const match = pairOffsets.find((pair) => pair.month === row.month && pair.day === row.day && enabledOffsets(owned.settings).includes(pair.offset))
+      const offsets = window.channel === 'text' ? [textLeadOffset(owned.settings)] : enabledOffsets(owned.settings)
+      const match = pairOffsets.find((pair) => pair.month === row.month && pair.day === row.day && offsets.includes(pair.offset))
       if (!match) continue
       if (row.year && row.year > match.eventYear) continue
       const active = planIsActive(owned.settings.planUntil, now.getTime())
-      const allowed = sendingIds(owned.reminders, active ? PAID_REMINDER_LIMIT : FREE_REMINDER_LIMIT)
+      const allowed = sendingIds(owned.reminders, storageLimit(owned.settings.planUntil, owned.settings.planLimit, now.getTime()))
       if (!allowed.has(row.id)) continue
       const phrase = reminderPhrase(row, match.offset, match.eventYear)
       const link = cardUrl(row)

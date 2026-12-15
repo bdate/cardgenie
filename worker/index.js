@@ -8,7 +8,7 @@ import {
   performReminderAction,
   saveReminderSettings,
 } from './reminders.js'
-import { REMINDER_PLAN_CENTS, REMINDER_PLAN_CREDITS } from './reminder-dates.js'
+import { reminderPlanById } from './reminder-dates.js'
 import OpenAI from 'openai'
 import Stripe from 'stripe'
 import { migrateAssetsToR2 } from './assets.js'
@@ -4700,7 +4700,11 @@ const handleReminderCheckout = async (request, env) => {
   if (!session?.userId) return jsonResponse(request, env, { error: 'Confirm your mobile number before buying the yearly plan.' }, 401)
   const stripe = getStripe(env)
   if (!stripe) return jsonResponse(request, env, { error: 'Checkout is not configured yet.' }, 503)
+  const body = (await readJson(request)) || {}
+  const plan = reminderPlanById(body.plan || '100')
+  if (!plan) return jsonResponse(request, env, { error: 'Choose a yearly plan.' }, 400)
   const appUrl = getCheckoutReturnBaseUrl(request, env)
+  const planName = plan.limit === 500 ? '500 dates' : '100 dates'
   try {
     const checkoutSession = await stripe.checkout.sessions.create({
       mode: 'payment',
@@ -4708,14 +4712,17 @@ const handleReminderCheckout = async (request, env) => {
         quantity: 1,
         price_data: {
           currency: 'usd',
-          unit_amount: REMINDER_PLAN_CENTS,
-          product_data: { name: 'Card Genie reminders for a year', description: 'Up to 100 dates, cellphone reminders, and 5 credits to send a card' },
+          unit_amount: plan.cents,
+          product_data: {
+            name: `Card Genie reminders for a year, ${planName}`,
+            description: `Up to ${plan.limit} dates, cellphone reminders, and 5 credits. Billed once per year.`,
+          },
         },
       }],
       success_url: `${appUrl}/reminders/?reminders=paid`,
       cancel_url: `${appUrl}/reminders/?reminders=cancel`,
       client_reference_id: session.userId,
-      metadata: { kind: 'reminder_plan', userId: session.userId },
+      metadata: { kind: 'reminder_plan', userId: session.userId, plan: plan.id },
     })
     if (!checkoutSession.url) return jsonResponse(request, env, { error: 'Unable to start Stripe Checkout.' }, 500)
     return jsonResponse(request, env, { ok: true, url: checkoutSession.url })
@@ -4729,40 +4736,43 @@ const grantReminderPlan = async (env, checkoutSession) => {
   const userId = String(checkoutSession?.metadata?.userId || checkoutSession?.client_reference_id || '').trim()
   const paymentIntent = String(checkoutSession?.payment_intent || '').trim()
   if (!env.ACCOUNT_DB || !userId) return
+  const plan = reminderPlanById(checkoutSession?.metadata?.plan) || reminderPlanById('100')
   const db = await remindersDatabase(env)
-  await activateReminderPlan(db, userId, paymentIntent)
-  if (!paymentIntent) return
-  const existing = await env.ACCOUNT_DB.prepare(`SELECT id FROM payments WHERE stripe_payment_intent_id = ?`).bind(paymentIntent).first()
-  if (existing) {
-    const granted = await env.ACCOUNT_DB.prepare(`SELECT id FROM credit_events WHERE payment_id = ?`).bind(existing.id).first()
-    if (!granted) {
-      await applyCreditChange(env, {
-        userId,
-        delta: REMINDER_PLAN_CREDITS,
-        kind: 'purchase',
-        reason: 'stripe_purchase',
-        amountPaidCents: REMINDER_PLAN_CENTS,
-        paymentId: existing.id,
-        note: 'Yearly reminder plan',
-      })
+  if (paymentIntent) {
+    const existing = await env.ACCOUNT_DB.prepare(`SELECT id FROM payments WHERE stripe_payment_intent_id = ?`).bind(paymentIntent).first()
+    if (existing) {
+      const granted = await env.ACCOUNT_DB.prepare(`SELECT id FROM credit_events WHERE payment_id = ?`).bind(existing.id).first()
+      if (!granted) {
+        await applyCreditChange(env, {
+          userId,
+          delta: plan.credits,
+          kind: 'purchase',
+          reason: 'stripe_purchase',
+          amountPaidCents: plan.cents,
+          paymentId: existing.id,
+          note: `Yearly reminder plan, ${plan.limit} dates`,
+        })
+      }
+      return
     }
-    return
   }
+  await activateReminderPlan(db, userId, paymentIntent, plan.limit)
+  if (!paymentIntent) return
   const paymentId = crypto.randomUUID()
   const stamp = new Date().toISOString()
   await env.ACCOUNT_DB.prepare(
     `INSERT INTO payments (
       id, user_id, created_at, paid_at, status, credits_purchased, amount_cents, currency, stripe_checkout_id, stripe_payment_intent_id
     ) VALUES (?, ?, ?, ?, 'paid', ?, ?, 'usd', ?, ?)`,
-  ).bind(paymentId, userId, stamp, stamp, REMINDER_PLAN_CREDITS, REMINDER_PLAN_CENTS, checkoutSession.id, paymentIntent).run()
+  ).bind(paymentId, userId, stamp, stamp, plan.credits, plan.cents, checkoutSession.id, paymentIntent).run()
   await applyCreditChange(env, {
     userId,
-    delta: REMINDER_PLAN_CREDITS,
+    delta: plan.credits,
     kind: 'purchase',
     reason: 'stripe_purchase',
-    amountPaidCents: REMINDER_PLAN_CENTS,
+    amountPaidCents: plan.cents,
     paymentId,
-    note: 'Yearly reminder plan',
+    note: `Yearly reminder plan, ${plan.limit} dates`,
   })
 }
 
