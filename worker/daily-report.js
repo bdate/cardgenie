@@ -1,5 +1,6 @@
 // Nightly business report: one Pacific day of funnel, sales, delivery, problem and cost numbers.
 import { getAdminCosts } from './costs.js'
+import { ensurePartnerEvents } from './partner-traffic.js'
 
 const TIME_ZONE = 'America/Los_Angeles'
 const WELCOME_EXPERIMENT = 'welcome-v3'
@@ -92,6 +93,11 @@ const escape = (value) =>
 
 const pct = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : '–')
 
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`
+
+export const formatBremLine = ({ visits = 0, starts = 0, cards = 0, sent = 0, accounts = 0, purchases = 0, cents = 0 } = {}) =>
+  `Birthday Reminders: ${plural(visits, 'visit')}, ${starts} started a card, ${plural(cards, 'card')} created, ${sent} sent, ${plural(accounts, 'new account')}, ${money(cents / 100)} from ${plural(purchases, 'purchase')}`
+
 const PERIODS = {
   daily: { title: 'daily report', word: 'today' },
   weekly: { title: 'weekly report', word: 'this week' },
@@ -138,12 +144,13 @@ export const buildDailyReport = (env, dayKey) => buildReport(env, { kind: 'daily
 export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => {
   const db = env.ACCOUNT_DB
   if (!db) throw new Error('Account database is not available.')
+  try { await ensurePartnerEvents(db) } catch (error) { console.error('partner events table failed', error) }
   const period = PERIODS[kind] || PERIODS.daily
   const start = dayStartUtc(startDay).toISOString()
   const end = dayStartUtc(nextDayKey(endDay)).toISOString()
   const range = [start, end]
 
-  const [funnelRows, cardRows, accountRows, deliveryRows, failedRows, paymentRows, printRows, adRows, errorRows, occasionRows, reviewRows, testTotalsRows] =
+  const [funnelRows, cardRows, accountRows, deliveryRows, failedRows, paymentRows, printRows, adRows, errorRows, occasionRows, reviewRows, bremEventRows, bremCardRows, testTotalsRows] =
     await Promise.all([
       rows(
         db,
@@ -202,6 +209,27 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
       rows(db, `SELECT COUNT(*) AS n FROM testimonials WHERE created_at >= ? AND created_at < ?`, range),
       rows(
         db,
+        `SELECT event, COUNT(DISTINCT visitor) AS people, COALESCE(SUM(amount_cents), 0) AS cents
+         FROM partner_events WHERE partner = 'brem' AND created_at >= ? AND created_at < ?
+         GROUP BY event`,
+        range,
+      ),
+      rows(
+        db,
+        `SELECT COUNT(*) AS cards,
+                SUM(CASE WHEN id IN (
+                  SELECT card_id FROM deliveries WHERE status = 'sent' AND COALESCE(is_sender_copy, 0) = 0
+                ) THEN 1 ELSE 0 END) AS sent
+         FROM cards
+         WHERE created_at >= ? AND created_at < ?
+           AND (traffic_channel = 'brem'
+             OR lower(COALESCE(traffic_source, '')) IN ('brem', 'brem-rem', 'brem-move')
+             OR landing_path LIKE '/welcome/brem%'
+             OR landing_path LIKE '/welcome/reminders%')`,
+        range,
+      ),
+      rows(
+        db,
         `SELECT variant, event, COUNT(DISTINCT visitor) AS people FROM landing_events
          WHERE experiment = ? AND source = 'paid' GROUP BY variant, event`,
         [WELCOME_EXPERIMENT],
@@ -258,6 +286,17 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
   const recipientRow = printRows.find((row) => row.order_source === 'recipient') || {}
   const recipientPrints = { n: Number(recipientRow.n || 0), cents: Number(recipientRow.cents || 0) }
   const ads = adRows[0] || {}
+  const bremCount = (event) => Number(bremEventRows.find((row) => row.event === event)?.people || 0)
+  const bremPurchase = bremEventRows.find((row) => row.event === 'purchase') || {}
+  const bremLine = formatBremLine({
+    visits: bremCount('view'),
+    starts: bremCount('card_start'),
+    cards: Number(bremCardRows[0]?.cards || 0),
+    sent: Number(bremCardRows[0]?.sent || 0),
+    accounts: bremCount('account_created'),
+    purchases: Number(bremPurchase.people || 0),
+    cents: Number(bremPurchase.cents || 0),
+  })
   const paidViews = paidFunnel[0].total
   const paidStarts = paidFunnel[2].total
   const cardsSent = Number(sent.email?.cards || 0) + Number(sent.text?.cards || 0)
@@ -276,6 +315,7 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
         : String(prints),
     ],
     ['Ad visitors (paid)', `${paidViews} saw the welcome page, ${paidStarts} clicked Create (${pct(paidStarts, paidViews)})`],
+    ['Birthday Reminders', bremLine.replace(/^Birthday Reminders: /, '')],
     ['Purchases reported to Google Ads', `${Number(ads.n || 0)} (${money(Number(ads.cents || 0) / 100)})`],
   ]
   if (costs) {

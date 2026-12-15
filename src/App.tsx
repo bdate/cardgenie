@@ -1,6 +1,7 @@
 import { DELIVERY_METHODS, SEND_PANEL_COPY } from '../shared/send-card-panel'
 import { readLandingAssignment, trackLanding } from './landingExperiment'
-import { captureTrafficAttribution, channelLabel, readTrafficAttribution } from './trafficAttribution'
+import { trackBrem } from './partnerTraffic'
+import { captureTrafficAttribution, channelLabel, isBremVisit, readTrafficAttribution } from './trafficAttribution'
 import './Welcome.css'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, FormEvent, ReactNode, TouchEvent as ReactTouchEvent } from 'react'
@@ -4154,6 +4155,9 @@ function App() {
 
   useEffect(() => {
     captureTrafficAttribution()
+    if (!isBremVisit()) return
+    trackBrem('view')
+    if (new URLSearchParams(window.location.search).get('create') === '1') trackBrem('card_start')
   }, [])
 
   useEffect(() => {
@@ -9062,6 +9066,7 @@ function App() {
           packId: pack.id,
           priceId: pack.priceId,
           landing: readLandingAssignment(),
+          ...(readTrafficAttribution()?.channel === 'brem' ? { partner: 'brem' } : {}),
           ...(resumeCardId ? { resumeCardId } : {}),
         }),
       })
@@ -11614,6 +11619,7 @@ function App() {
       if (data.isNew === true) {
         trackLanding('account_created')
         trackFunnelConversion('account_created')
+        if (readTrafficAttribution()?.channel === 'brem') trackBrem('account_created')
       }
       const bonusCredits = Number(data.phoneVerifyBonusCredits) || 0
       const continueList = pendingListSendAfterAuthRef.current

@@ -18,13 +18,15 @@ export default defineConfig({
     host: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:8787',
+        target: 'http://127.0.0.1:8787',
+        changeOrigin: true,
         configure: (proxy) => {
           proxy.on('proxyReq', (proxyReq, req) => {
             const origin =
-              req.headers.origin ||
+              (typeof req.headers.origin === 'string' && req.headers.origin) ||
               (req.headers.referer ? new URL(String(req.headers.referer)).origin : '')
             if (origin) {
+              proxyReq.setHeader('Origin', origin)
               proxyReq.setHeader('X-Frontend-Origin', origin)
             }
           })

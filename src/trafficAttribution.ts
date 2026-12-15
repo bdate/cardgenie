@@ -1,7 +1,7 @@
 /** First-touch traffic capture for durable card analytics (Cover gallery). */
 
 export type TrafficAttribution = {
-  channel: 'paid_search' | 'organic_search' | 'social' | 'referral' | 'email' | 'gcu' | 'direct' | 'other'
+  channel: 'paid_search' | 'organic_search' | 'social' | 'referral' | 'email' | 'gcu' | 'direct' | 'brem' | 'other'
   source: string
   medium: string
   campaign: string
@@ -17,6 +17,7 @@ const storageKey = 'cardGenieTrafficAttribution'
 const maxAgeMs = 90 * 24 * 60 * 60 * 1000
 
 const searchHosts = /(?:^|\.)((google|bing|duckduckgo|yahoo|ecosia|baidu|yandex)\.[a-z.]+)$/i
+const bremHosts = /(^|\.)birthday-?reminders\.com$/i
 const socialHosts =
   /(?:^|\.)((facebook|instagram|linkedin|twitter|x|t\.co|pinterest|tiktok|reddit|youtube)\.[a-z.]+)$/i
 
@@ -34,6 +35,17 @@ const hostFromUrl = (value: string) => {
   }
 }
 
+/** A Birthday Reminders welcome page, a brem campaign link, or a visit from that site. */
+export const isBremVisit = (input?: { path?: string; search?: string; referrer?: string }) => {
+  const path = input?.path ?? (typeof location === 'undefined' ? '' : location.pathname)
+  const search = input?.search ?? (typeof location === 'undefined' ? '' : location.search)
+  const referrer = input?.referrer ?? (typeof document === 'undefined' ? '' : document.referrer)
+  const source = new URLSearchParams(search).get('utm_source') || ''
+  if (/^(brem|brem-rem|brem-move)$/i.test(source)) return true
+  if (/^\/welcome\/(brem|reminders)\/?$/i.test(path)) return true
+  return bremHosts.test(hostFromUrl(referrer))
+}
+
 const classifyChannel = (input: {
   query: URLSearchParams
   referrerHost: string
@@ -46,6 +58,13 @@ const classifyChannel = (input: {
     /^(cpc|ppc|paidsearch|paid[_\s-]?search)$/i.test(medium)
 
   if (hasPaidClick) return 'paid_search'
+  if (
+    /^(brem|brem-rem|brem-move)$/i.test(source) ||
+    /^\/welcome\/(brem|reminders)(\/|\?|$)/i.test(input.landingPath) ||
+    bremHosts.test(input.referrerHost)
+  ) {
+    return 'brem'
+  }
   if (/^email|e-mail$/i.test(medium) || source === 'email') return 'email'
   if (
     input.query.has('fbclid') ||
@@ -65,21 +84,22 @@ const classifyChannel = (input: {
 
 export const captureTrafficAttribution = (): TrafficAttribution | null => {
   if (typeof window === 'undefined') return null
+  let existing: TrafficAttribution | null = null
   try {
-    const existing = JSON.parse(window.localStorage.getItem(storageKey) || 'null') as TrafficAttribution | null
-    if (
-      existing &&
-      typeof existing.channel === 'string' &&
-      Number.isFinite(existing.capturedAt) &&
-      Date.now() - existing.capturedAt < maxAgeMs
-    ) {
-      return existing
-    }
+    existing = JSON.parse(window.localStorage.getItem(storageKey) || 'null') as TrafficAttribution | null
   } catch {
-    // Capture a fresh first-touch below.
+    existing = null
   }
+  const fresh =
+    existing &&
+    typeof existing.channel === 'string' &&
+    Number.isFinite(existing.capturedAt) &&
+    Date.now() - existing.capturedAt < maxAgeMs
+  const bremNow = isBremVisit()
+  if (fresh && !(bremNow && existing?.channel !== 'brem')) return existing
 
   const query = new URLSearchParams(window.location.search)
+
   const referrerHost = hostFromUrl(document.referrer || '')
   const landingPath = `${window.location.pathname || '/'}${window.location.search || ''}`.slice(0, 240)
   const attribution: TrafficAttribution = {
@@ -93,6 +113,9 @@ export const captureTrafficAttribution = (): TrafficAttribution | null => {
     landingPath,
     gclid: ['gclid', 'gbraid', 'wbraid', 'msclkid', 'gad_source'].some((key) => query.has(key)),
     capturedAt: Date.now(),
+  }
+  if (attribution.channel === 'brem' && !attribution.source) {
+    attribution.source = /\/welcome\/reminders/i.test(landingPath) ? 'brem-move' : 'brem-rem'
   }
 
   try {
@@ -135,6 +158,8 @@ export const channelLabel = (channel?: string) => {
       return 'Email'
     case 'gcu':
       return 'GreetingCardUniverse'
+    case 'brem':
+      return 'Birthday Reminders'
     case 'direct':
       return 'Direct'
     case 'other':

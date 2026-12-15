@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { readReminderFile, type BremReminderPreview } from './bremReminders'
+import { trackBrem } from './partnerTraffic'
 import './Welcome.css'
 
 const joinHref = '/reminders/?utm_source=brem-move'
 
 export default function ReminderMove() {
   useEffect(() => { document.title = 'Bring your dates with you | Card Genie' }, [])
+  useEffect(() => { trackBrem('view') }, [])
   const [preview, setPreview] = useState<BremReminderPreview | null>(null)
   const [fileName, setFileName] = useState('')
   const [error, setError] = useState('')

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildOccasionSuggestions } from './occasions'
+import { trackBrem } from './partnerTraffic'
 import { reminderPartnerFromPath, type ReminderPartnerId } from './reminderPartner'
 import './Welcome.css'
 
@@ -58,6 +59,7 @@ export default function ReminderWelcome() {
   const quickRefs = { from: useRef<HTMLInputElement>(null), to: useRef<HTMLInputElement>(null), occasion: useRef<HTMLInputElement>(null) }
   const occasionSuggestions = useMemo(() => buildOccasionSuggestions(quick.occasion, popularOccasions), [quick.occasion, popularOccasions])
 
+  useEffect(() => { trackBrem('view') }, [])
   useEffect(() => {
     document.title = partner.documentTitle
     fetch(`${apiBase}/api/occasions`).then(response => response.ok ? response.json() : null)
@@ -101,6 +103,7 @@ export default function ReminderWelcome() {
       return
     }
     try { localStorage.setItem(handoffStorageKey, JSON.stringify({ senderName: from, recipientName: to, occasion, at: Date.now() })) } catch { /* The creator still opens. */ }
+    trackBrem('card_start')
     location.assign(creatorHref())
   }
 

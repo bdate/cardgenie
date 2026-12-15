@@ -1,4 +1,5 @@
 import { landingIdentity, LANDING_EVENTS, recordLandingEvent, landingCheckoutMetadata, recordLandingPurchase, landingReport } from './landing-experiment.js'
+import { recordPartnerEvent } from './partner-traffic.js'
 import {
   activateReminderPlan,
   createD1ReminderDb,
@@ -110,7 +111,7 @@ import { buildCoverContextBlock } from './cover-lettering.js'
 import { deliveryOpenName, googleSheetExportUrl, HOLIDAY_LIST_MAX, sendCreditCostForCount } from './holiday-list.js'
 
 const defaultAllowedOrigins =
-  'http://localhost:5173,http://127.0.0.1:5173,https://card-genie.com,https://www.card-genie.com'
+  'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,https://card-genie.com,https://www.card-genie.com'
 const fallbackCardStore = new Map()
 
 const COVER_IMAGE_SIZE = '1056x1472'
@@ -4235,6 +4236,7 @@ const handleCreateCheckoutSession = async (request, env) => {
         priceId: pack.priceId,
         ...(resumeQuery ? { resumeCardId } : {}),
         ...(gcuReturnPath ? { source: 'gcu' } : landingCheckoutMetadata(body.landing)),
+        ...(body.partner === 'brem' ? { partner: 'brem' } : {}),
       },
       integration_identifier: `card-genie-credits-${integrationSuffix}`,
     })
@@ -4341,6 +4343,18 @@ const grantCreditsFromCheckoutSession = async (env, checkoutSession) => {
   if (result && phoneE164 !== TEST_LOGIN_PHONE) {
     try { await recordLandingPurchase(env, checkoutSession) }
     catch (error) { console.error('Unable to record welcome purchase.', error) }
+    if (metadata.partner === 'brem' && checkoutSession.livemode === true && checkoutSession.payment_status === 'paid' && paidCents > 0) {
+      try {
+        await recordPartnerEvent(env, {
+          visitor: userId,
+          event: 'purchase',
+          amountCents: paidCents,
+          eventId: `brem:purchase:${checkoutSession.id}`,
+        })
+      } catch (error) {
+        console.error('Unable to record Birthday Reminders purchase.', error)
+      }
+    }
   }
 
   return { ok: true, ...result }
@@ -9982,6 +9996,24 @@ const handleRequest = async (request, env, ctx) => {
     try {
       const recorded = await recordLandingEvent(env, identity, body.event)
       return jsonResponse(request, env, { ok: recorded }, recorded ? 200 : 503)
+    } catch {
+      return jsonResponse(request, env, { error: 'Event storage unavailable.' }, 503)
+    }
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/partner-events') {
+    const origin = request.headers.get('Origin')
+    if (!origin || !getAllowedOrigins(env).includes(origin)) {
+      return jsonResponse(request, env, { error: 'Origin not allowed.' }, 403)
+    }
+    const text = await request.text()
+    if (text.length > 512) return jsonResponse(request, env, { error: 'Invalid event.' }, 400)
+    let body
+    try { body = JSON.parse(text) } catch { return jsonResponse(request, env, { error: 'Invalid event.' }, 400) }
+    if (body?.partner !== 'brem') return jsonResponse(request, env, { error: 'Invalid event.' }, 400)
+    try {
+      const recorded = await recordPartnerEvent(env, { visitor: body.visitor, event: body.event })
+      return jsonResponse(request, env, { ok: recorded }, recorded ? 200 : 400)
     } catch {
       return jsonResponse(request, env, { error: 'Event storage unavailable.' }, 503)
     }
