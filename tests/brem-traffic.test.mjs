@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import ts from 'typescript'
 import { recordPartnerEvent } from '../worker/partner-traffic.js'
-import { formatBremLine, formatRemindersLine } from '../worker/daily-report.js'
+import { formatBremLine, formatReminderTrafficLine, formatRemindersLine } from '../worker/daily-report.js'
 
 const output = ts.transpileModule(readFileSync(new URL('../src/trafficAttribution.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023 },
@@ -83,9 +83,58 @@ test('the report line counts reminders added and imported', () => {
   assert.equal(formatRemindersLine(), 'Reminders: 0 added, 0 imported')
 })
 
+test('a reminder link is its own visit, and it replaces an older direct visit', () => {
+  const id = '11111111-2222-4333-8444-555555555555'
+  assert.equal(client.isReminderVisit({ search: `?create=1&r=${id}&utm_source=reminder` }), true)
+  assert.equal(client.isReminderVisit({ search: `?create=1&r=${id}` }), true)
+  assert.equal(client.isReminderVisit({ search: '?utm_source=reminder&utm_medium=email' }), true)
+  assert.equal(client.isReminderVisit({ search: '?create=1' }), false)
+  assert.equal(client.isReminderVisit({ search: '?r=open-token' }), false)
+  localStorage.clear()
+  locationAt('/?utm_source=newsletter')
+  assert.equal(client.captureTrafficAttribution().channel, 'other')
+  locationAt(`/?create=1&r=${id}&utm_source=reminder&utm_medium=email`)
+  document.referrer = ''
+  const next = client.captureTrafficAttribution()
+  assert.equal(next.channel, 'reminder')
+  assert.equal(next.source, 'reminder')
+})
+
+test('a reminder visit is counted apart from Birthday Reminders', async () => {
+  const db = new DatabaseSync(':memory:')
+  const env = {
+    ACCOUNT_DB: {
+      prepare(sql) {
+        const statement = db.prepare(sql)
+        return {
+          bind(...args) {
+            return { run: () => statement.run(...args), all: () => statement.all(...args), get: () => statement.get(...args) }
+          },
+          run: (...args) => statement.run(...args),
+          all: (...args) => statement.all(...args),
+          get: (...args) => statement.get(...args),
+        }
+      },
+    },
+  }
+  const visitor = 'b'.repeat(32)
+  assert.equal(await recordPartnerEvent(env, { partner: 'reminder', visitor, event: 'view' }), true)
+  assert.equal(await recordPartnerEvent(env, { partner: 'reminder', visitor, event: 'view' }), true)
+  assert.equal(await recordPartnerEvent(env, { partner: 'nope', visitor, event: 'view' }), false)
+  const rows = db.prepare(`SELECT partner, event, COUNT(*) AS n FROM partner_events GROUP BY partner, event`).all()
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].partner, 'reminder')
+  assert.equal(Number(rows[0].n), 1)
+})
+
 test('the report line names visits and the steps that follow', () => {
   assert.equal(
     formatBremLine({ visits: 4, starts: 2, cards: 1, sent: 1, accounts: 1, purchases: 1, cents: 500 }),
     'Birthday Reminders: 4 visits, 2 started a card, 1 card created, 1 sent, 1 new account, $5.00 from 1 purchase',
   )
+  assert.equal(
+    formatReminderTrafficLine({ visits: 4, starts: 2, cards: 1, sent: 1, accounts: 1, purchases: 1, cents: 500 }),
+    'From reminders: 4 visits, 2 started a card, 1 card created, 1 sent, 1 new account, $5.00 from 1 purchase',
+  )
+  assert.equal(formatReminderTrafficLine(), 'From reminders: 0 visits, 0 started a card, 0 cards created, 0 sent, 0 new accounts, $0.00 from 0 purchases')
 })

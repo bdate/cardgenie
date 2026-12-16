@@ -1,7 +1,7 @@
 /** First-touch traffic capture for durable card analytics (Cover gallery). */
 
 export type TrafficAttribution = {
-  channel: 'paid_search' | 'organic_search' | 'social' | 'referral' | 'email' | 'gcu' | 'direct' | 'brem' | 'other'
+  channel: 'paid_search' | 'organic_search' | 'social' | 'referral' | 'email' | 'gcu' | 'direct' | 'brem' | 'reminder' | 'other'
   source: string
   medium: string
   campaign: string
@@ -35,6 +35,16 @@ const hostFromUrl = (value: string) => {
   }
 }
 
+const reminderId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** A reminder email or text, or Make a card from a saved date. */
+export const isReminderVisit = (input?: { path?: string; search?: string }) => {
+  const search = input?.search ?? (typeof location === 'undefined' ? '' : location.search)
+  const query = new URLSearchParams(search)
+  if (/^reminder$/i.test(query.get('utm_source') || '') || /^reminder$/i.test(query.get('from') || '')) return true
+  return query.get('create') === '1' && reminderId.test(query.get('r') || '')
+}
+
 /** A Birthday Reminders welcome page, a brem campaign link, or a visit from that site. */
 export const isBremVisit = (input?: { path?: string; search?: string; referrer?: string }) => {
   const path = input?.path ?? (typeof location === 'undefined' ? '' : location.pathname)
@@ -58,6 +68,13 @@ const classifyChannel = (input: {
     /^(cpc|ppc|paidsearch|paid[_\s-]?search)$/i.test(medium)
 
   if (hasPaidClick) return 'paid_search'
+  if (
+    /^reminder$/i.test(source) ||
+    /^reminder$/i.test(clean(input.query.get('from'), 80).toLowerCase()) ||
+    (input.query.get('create') === '1' && reminderId.test(input.query.get('r') || ''))
+  ) {
+    return 'reminder'
+  }
   if (
     /^(brem|brem-rem|brem-move)$/i.test(source) ||
     /^\/welcome\/(brem|reminders)(\/|\?|$)/i.test(input.landingPath) ||
@@ -96,7 +113,8 @@ export const captureTrafficAttribution = (): TrafficAttribution | null => {
     Number.isFinite(existing.capturedAt) &&
     Date.now() - existing.capturedAt < maxAgeMs
   const bremNow = isBremVisit()
-  if (fresh && !(bremNow && existing?.channel !== 'brem')) return existing
+  const reminderNow = isReminderVisit()
+  if (fresh && !(bremNow && existing?.channel !== 'brem') && !(reminderNow && existing?.channel !== 'reminder')) return existing
 
   const query = new URLSearchParams(window.location.search)
 
@@ -117,6 +135,7 @@ export const captureTrafficAttribution = (): TrafficAttribution | null => {
   if (attribution.channel === 'brem' && !attribution.source) {
     attribution.source = /\/welcome\/reminders/i.test(landingPath) ? 'brem-move' : 'brem-rem'
   }
+  if (attribution.channel === 'reminder' && !attribution.source) attribution.source = 'reminder'
 
   try {
     window.localStorage.setItem(storageKey, JSON.stringify(attribution))
@@ -160,6 +179,8 @@ export const channelLabel = (channel?: string) => {
       return 'GreetingCardUniverse'
     case 'brem':
       return 'Birthday Reminders'
+    case 'reminder':
+      return 'Reminders'
     case 'direct':
       return 'Direct'
     case 'other':

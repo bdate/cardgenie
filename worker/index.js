@@ -4236,7 +4236,7 @@ const handleCreateCheckoutSession = async (request, env) => {
         priceId: pack.priceId,
         ...(resumeQuery ? { resumeCardId } : {}),
         ...(gcuReturnPath ? { source: 'gcu' } : landingCheckoutMetadata(body.landing)),
-        ...(body.partner === 'brem' ? { partner: 'brem' } : {}),
+        ...(body.partner === 'brem' || body.partner === 'reminder' ? { partner: body.partner } : {}),
       },
       integration_identifier: `card-genie-credits-${integrationSuffix}`,
     })
@@ -4343,16 +4343,17 @@ const grantCreditsFromCheckoutSession = async (env, checkoutSession) => {
   if (result && phoneE164 !== TEST_LOGIN_PHONE) {
     try { await recordLandingPurchase(env, checkoutSession) }
     catch (error) { console.error('Unable to record welcome purchase.', error) }
-    if (metadata.partner === 'brem' && checkoutSession.livemode === true && checkoutSession.payment_status === 'paid' && paidCents > 0) {
+    if ((metadata.partner === 'brem' || metadata.partner === 'reminder') && checkoutSession.livemode === true && checkoutSession.payment_status === 'paid' && paidCents > 0) {
       try {
         await recordPartnerEvent(env, {
+          partner: metadata.partner,
           visitor: userId,
           event: 'purchase',
           amountCents: paidCents,
-          eventId: `brem:purchase:${checkoutSession.id}`,
+          eventId: `${metadata.partner}:purchase:${checkoutSession.id}`,
         })
       } catch (error) {
-        console.error('Unable to record Birthday Reminders purchase.', error)
+        console.error('Unable to record partner purchase.', error)
       }
     }
   }
@@ -4692,6 +4693,10 @@ const handleReminderAction = async (request, env, action) => {
   const db = await remindersDatabase(env)
   const body = request.method === 'GET' ? Object.fromEntries(new URL(request.url).searchParams) : ((await readJson(request)) || {})
   const result = await performReminderAction(db, session.userId, action, body)
+  if (result.status === 200 && result.body && typeof result.body === 'object') {
+    const user = await env.ACCOUNT_DB.prepare(`SELECT email FROM users WHERE id = ?`).bind(session.userId).first()
+    result.body.accountEmail = String(user?.email || '')
+  }
   return jsonResponse(request, env, result.body, result.status)
 }
 
@@ -4722,13 +4727,36 @@ const handleReminderCheckout = async (request, env) => {
       success_url: `${appUrl}/reminders/?reminders=paid`,
       cancel_url: `${appUrl}/reminders/?reminders=cancel`,
       client_reference_id: session.userId,
-      metadata: { kind: 'reminder_plan', userId: session.userId, plan: plan.id },
+      metadata: {
+        kind: 'reminder_plan',
+        userId: session.userId,
+        plan: plan.id,
+        ...(body.partner === 'reminder' ? { partner: 'reminder' } : {}),
+      },
     })
     if (!checkoutSession.url) return jsonResponse(request, env, { error: 'Unable to start Stripe Checkout.' }, 500)
     return jsonResponse(request, env, { ok: true, url: checkoutSession.url })
   } catch (error) {
     console.error(error)
     return jsonResponse(request, env, { error: 'Unable to start Stripe Checkout.' }, 500)
+  }
+}
+
+const recordReminderPlanPurchase = async (env, checkoutSession) => {
+  const metadata = checkoutSession?.metadata || {}
+  const paidCents = Math.floor(Number(checkoutSession?.amount_total) || 0)
+  const userId = String(metadata.userId || checkoutSession?.client_reference_id || '').trim()
+  if (metadata.partner !== 'reminder' || checkoutSession?.livemode !== true || checkoutSession?.payment_status !== 'paid' || paidCents <= 0 || !userId) return
+  try {
+    await recordPartnerEvent(env, {
+      partner: 'reminder',
+      visitor: userId,
+      event: 'purchase',
+      amountCents: paidCents,
+      eventId: `reminder:purchase:${checkoutSession.id}`,
+    })
+  } catch (error) {
+    console.error('Unable to record reminder purchase.', error)
   }
 }
 
@@ -4819,6 +4847,7 @@ const sendDueReminders = async (env) => {
         r: row.id,
         to: row.name,
         occasion: row.occasion,
+        utm_source: 'reminder',
       })
       return `${appUrl}/?${params}`
     },
@@ -4872,6 +4901,7 @@ const handleStripeWebhook = async (request, env) => {
       if (paymentStatus === 'paid' || paymentStatus === 'no_payment_required' || event.type === 'checkout.session.async_payment_succeeded') {
         if (checkoutSession?.metadata?.kind === 'reminder_plan') {
           await grantReminderPlan(env, checkoutSession)
+          await recordReminderPlanPurchase(env, checkoutSession)
         } else if (checkoutSession?.metadata?.kind === 'recipient_print') {
           await fulfillRecipientPrintOrder(request, env, checkoutSession)
         } else {
@@ -10020,9 +10050,10 @@ const handleRequest = async (request, env, ctx) => {
     if (text.length > 512) return jsonResponse(request, env, { error: 'Invalid event.' }, 400)
     let body
     try { body = JSON.parse(text) } catch { return jsonResponse(request, env, { error: 'Invalid event.' }, 400) }
-    if (body?.partner !== 'brem') return jsonResponse(request, env, { error: 'Invalid event.' }, 400)
+    const partner = body?.partner === 'reminder' ? 'reminder' : body?.partner === 'brem' ? 'brem' : ''
+    if (!partner) return jsonResponse(request, env, { error: 'Invalid event.' }, 400)
     try {
-      const recorded = await recordPartnerEvent(env, { visitor: body.visitor, event: body.event })
+      const recorded = await recordPartnerEvent(env, { partner, visitor: body.visitor, event: body.event })
       return jsonResponse(request, env, { ok: recorded }, recorded ? 200 : 400)
     } catch {
       return jsonResponse(request, env, { error: 'Event storage unavailable.' }, 503)

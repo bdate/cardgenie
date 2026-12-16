@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { readReminderFile, type BremReminderItem } from './bremReminders'
 import { cardFirstName, sortReminders, remindersPlanFromPath } from './reminderPartner'
+import { readTrafficAttribution } from './trafficAttribution'
 import './Reminders.css'
 
 type Reminder = BremReminderItem & { id: string; paused: boolean; sending: boolean }
@@ -22,6 +23,7 @@ type State = {
   planUntil: string | null
   limit: number
   reminders: Reminder[]
+  accountEmail?: string
   added?: number
   already?: number
   leftOut?: number
@@ -328,6 +330,14 @@ export default function RemindersPanel({
         <label>Email the reminder to
           <input type="email" value={state.settings.notifyEmail} placeholder="you@example.com" onChange={(event) => setState({ ...state, settings: { ...state.settings, notifyEmail: event.target.value } })} onBlur={(event) => saveSettings({ notifyEmail: event.target.value })} />
         </label>
+        {!state.settings.notifyEmail && (hasReminderEmail(state) ? (
+          <p>Reminders go to the email on your account. Add one here if you want them somewhere else.</p>
+        ) : (
+          <p>
+            Add an email here.
+            <span className="reminders-plan-line">Without one, these dates stay saved and no reminder goes out.</span>
+          </p>
+        ))}
         {!state.planActive && <p className="reminders-plan-note">Only available with a yearly plan.</p>}
         <label className={state.planActive ? undefined : 'reminders-locked'}>
           Text the reminder to
@@ -373,7 +383,6 @@ export default function RemindersPanel({
         )}
         {planDate && <p>The yearly plan is on through {planDate}. If it lapses, every date stays saved, texts stop, and email continues for the first 25 that are still on.</p>}
         {state.settings.emailOptOut && <p>Reminder emails are off. <button className="text-action-link" type="button" onClick={() => saveSettings({ emailOptOut: false })}>Turn them back on</button></p>}
-        {!state.settings.notifyEmail && <p>Reminders go to the email on your account. Add one here if you want them somewhere else.</p>}
       </div>
 
       <form className="reminders-add" onSubmit={(event) => {
@@ -474,7 +483,17 @@ export default function RemindersPanel({
 
       <div className="reminders-list">
         {state.reminders.length >= 10 && <label>Find a date<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by name" /></label>}
-        <p>{state.reminders.length === 1 ? '1 date saved.' : `${state.reminders.length} dates saved.`} {state.reminders.filter((row) => !row.paused).length} of {state.limit} will email you.{state.planActive ? ' Texts go out too, if that’s on.' : state.reminders.filter((row) => !row.paused).length >= state.limit && state.reminders.some((row) => row.paused) ? ' Pause one to let another through.' : ''}</p>
+        <p>
+          {state.reminders.length === 1 ? '1 date saved.' : `${state.reminders.length} dates saved.`}
+          {hasReminderEmail(state) ? (
+            <> {state.reminders.filter((row) => !row.paused).length} of {state.limit} will email you.{state.planActive ? ' Texts go out too, if that’s on.' : state.reminders.filter((row) => !row.paused).length >= state.limit && state.reminders.some((row) => row.paused) ? ' Pause one to let another through.' : ''}</>
+          ) : (
+            <span className="reminders-plan-line">
+              Add an email here.
+              <span className="reminders-plan-line">Without one, these dates stay saved and no reminder goes out.</span>
+            </span>
+          )}
+        </p>
         {!state.planActive && state.reminders.length > state.reminders.filter((row) => !row.paused).length && (
           <div className="reminders-plan-offer">
             <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>See yearly plans</button>
@@ -492,7 +511,7 @@ export default function RemindersPanel({
               <div>
                 <strong>{reminder.name}</strong>
                 <span>{reminder.occasion} · {monthDayLabel(reminder.month, reminder.day, reminder.year)}</span>
-                <span>{reminderStatus(reminder)}</span>
+                <span>{reminderStatus(reminder, hasReminderEmail(state))}</span>
               </div>
               <div className="reminders-row-actions">
                 <button className="text-action-link reminders-quiet-action" type="button" onClick={() => makeCard(reminder)}>Make a card</button>
@@ -511,7 +530,14 @@ export default function RemindersPanel({
     setBusy('Checkout')
     setError('')
     try {
-      const response = await fetch(apiUrl('/api/reminders/checkout'), { method: 'POST', headers: auth, body: JSON.stringify({ plan }) })
+      const response = await fetch(apiUrl('/api/reminders/checkout'), {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({
+          plan,
+          ...(readTrafficAttribution()?.channel === 'reminder' ? { partner: 'reminder' } : {}),
+        }),
+      })
       const body = await response.json().catch(() => ({}))
       if (!response.ok || !body.url) throw new Error(body.error || 'Checkout is not available yet.')
       window.location.assign(body.url)
@@ -522,9 +548,14 @@ export default function RemindersPanel({
   }
 }
 
-function reminderStatus(reminder: Reminder) {
+function hasReminderEmail(current: State) {
+  return Boolean(current.settings.notifyEmail.trim() || String(current.accountEmail || '').trim())
+}
+
+function reminderStatus(reminder: Reminder, canEmail: boolean) {
   if (reminder.paused) return 'Paused'
   if (reminder.year && reminder.year > new Date().getFullYear()) return `Starts in ${reminder.year}`
+  if (!canEmail) return 'Saved, no email yet'
   return reminder.sending ? 'Will remind you' : 'Saved, not sending yet'
 }
 
@@ -537,7 +568,7 @@ function makeCard(reminder: Reminder) {
       at: Date.now(),
     }))
   } catch { /* The card page can still be opened. */ }
-  window.location.assign(`/?create=1&r=${encodeURIComponent(reminder.id)}`)
+  window.location.assign(`/?create=1&r=${encodeURIComponent(reminder.id)}&utm_source=reminder`)
 }
 
 function ReminderEditor({

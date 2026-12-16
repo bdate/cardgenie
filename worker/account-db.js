@@ -2331,6 +2331,7 @@ export const normalizeCardAnalytics = (raw = {}, details = {}, photoCount = 0) =
     'gcu',
     'direct',
     'brem',
+    'reminder',
     'other',
   ])
   const lengthRaw = String(details.length || raw.length || '')
