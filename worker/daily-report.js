@@ -1,25 +1,17 @@
 // Nightly business report: one Pacific day of funnel, sales, delivery, problem and cost numbers.
 import { getAdminCosts } from './costs.js'
 import { ensurePartnerEvents } from './partner-traffic.js'
+import { REMINDER_PLAN_CENTS, REMINDER_PLAN_CREDITS, REMINDER_PLUS_CENTS } from './reminder-dates.js'
 
 const TIME_ZONE = 'America/Los_Angeles'
 const WELCOME_EXPERIMENT = 'welcome-v3'
 
-const FUNNEL_STEPS = [
+const SHOPPER_STEPS = [
   ['view', 'Saw the welcome page'],
-  ['sample_open', 'Opened a sample'],
   ['create_start', 'Clicked "Create My Card"'],
   ['form_start', 'Started filling in the form'],
   ['generation_complete', 'Card created'],
-  ['card_revealed', 'Opened the card'],
-  ['send_form_seen', 'Saw the send form'],
-  ['confirm_opened', 'Started entering their phone'],
-  ['code_requested', 'Requested a text code'],
-  ['phone_confirmed', 'Confirmed their phone'],
-  ['account_created', 'Created an account (new)'],
-  ['send_attempt', 'Tapped Send'],
   ['card_sent', 'Sent a card'],
-  ['checkout_start', 'Started checkout'],
   ['purchase', 'Bought credits'],
 ]
 
@@ -101,6 +93,12 @@ export const formatBremLine = ({ visits = 0, starts = 0, cards = 0, sent = 0, ac
 export const formatRemindersLine = ({ added = 0, imported = 0 } = {}) =>
   `Reminders: ${added} added, ${imported} imported`
 
+export const formatReminderSendsLine = ({ emails = 0, texts = 0 } = {}) =>
+  `Reminders sent: ${plural(emails, 'email')}, ${plural(texts, 'text')}`
+
+export const formatRevenueLine = ({ packCents = 0, packs = 0, planCents = 0, plans = 0 } = {}) =>
+  `Revenue: ${money(packCents / 100)} from ${plural(packs, 'credit pack')}, ${money(planCents / 100)} from ${plural(plans, 'yearly plan')}`
+
 export const formatReminderTrafficLine = ({ visits = 0, starts = 0, cards = 0, sent = 0, accounts = 0, purchases = 0, cents = 0 } = {}) =>
   `From reminders: ${plural(visits, 'visit')}, ${starts} started a card, ${plural(cards, 'card')} created, ${sent} sent, ${plural(accounts, 'new account')}, ${money(cents / 100)} from ${plural(purchases, 'purchase')}`
 
@@ -157,7 +155,7 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
   const end = dayStartUtc(nextDayKey(endDay)).toISOString()
   const range = [start, end]
 
-  const [funnelRows, cardRows, accountRows, deliveryRows, failedRows, paymentRows, printRows, adRows, errorRows, occasionRows, reviewRows, bremEventRows, bremCardRows, reminderRows, reminderEventRows, reminderCardRows, testTotalsRows] =
+  const [funnelRows, cardRows, accountRows, deliveryRows, failedRows, paymentRows, printRows, adRows, errorRows, occasionRows, reviewRows, bremEventRows, bremCardRows, reminderRows, reminderSendRows, reminderEventRows, reminderCardRows, testTotalsRows] =
     await Promise.all([
       rows(
         db,
@@ -183,10 +181,18 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
       ),
       rows(
         db,
-        `SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents - COALESCE(amount_refunded_cents, 0)), 0) AS cents,
-                COALESCE(SUM(credits_purchased), 0) AS credits
-         FROM payments WHERE status = 'paid' AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?`,
-        range,
+        `SELECT
+           COALESCE(SUM(is_plan), 0) AS plans,
+           COALESCE(SUM(CASE WHEN is_plan = 1 THEN net ELSE 0 END), 0) AS plan_cents,
+           COALESCE(SUM(1 - is_plan), 0) AS packs,
+           COALESCE(SUM(CASE WHEN is_plan = 0 THEN net ELSE 0 END), 0) AS pack_cents
+         FROM (
+           SELECT amount_cents - COALESCE(amount_refunded_cents, 0) AS net,
+                  CASE WHEN credits_purchased = ? AND amount_cents IN (?, ?) THEN 1 ELSE 0 END AS is_plan
+           FROM payments
+           WHERE status = 'paid' AND COALESCE(paid_at, created_at) >= ? AND COALESCE(paid_at, created_at) < ?
+         )`,
+        [REMINDER_PLAN_CREDITS, REMINDER_PLAN_CENTS, REMINDER_PLUS_CENTS, ...range],
       ),
       rows(
         db,
@@ -241,6 +247,13 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
            SUM(CASE WHEN source = 'import' THEN 1 ELSE 0 END) AS imported,
            SUM(CASE WHEN source = 'import' THEN 0 ELSE 1 END) AS added
          FROM reminders WHERE created_at >= ? AND created_at < ?`,
+        range,
+      ),
+      rows(
+        db,
+        `SELECT channel, COUNT(*) AS n
+         FROM reminder_sends WHERE created_at >= ? AND created_at < ?
+         GROUP BY channel`,
         range,
       ),
       rows(
@@ -300,13 +313,9 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
 
   const count = (list, source, variant, event) =>
     Number(list.find((row) => row.source === source && row.variant === variant && row.event === event)?.people || 0)
-  const paidFunnel = FUNNEL_STEPS.map(([event, label]) => {
-    const a = count(funnelRows, 'paid', 'a', event)
-    const b = count(funnelRows, 'paid', 'c', event)
-    return { label, a, b, total: a + b }
-  })
-  const otherViews = count(funnelRows, 'other', 'a', 'view') + count(funnelRows, 'other', 'c', 'view')
-  const otherStarts = count(funnelRows, 'other', 'a', 'create_start') + count(funnelRows, 'other', 'c', 'create_start')
+  const paidCount = (event) => count(funnelRows, 'paid', 'a', event) + count(funnelRows, 'paid', 'c', event)
+  const otherCount = (event) => count(funnelRows, 'other', 'a', event) + count(funnelRows, 'other', 'c', event)
+  const otherFunnel = SHOPPER_STEPS.map(([event, label]) => ({ label, total: otherCount(event) }))
   const totalsCount = (variant, event) =>
     Number(testTotalsRows.find((row) => row.variant === variant && row.event === event)?.people || 0)
   const testTotals = ['view', 'create_start', 'generation_complete', 'card_sent', 'purchase'].map((event) => ({
@@ -318,6 +327,17 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
   const sent = Object.fromEntries(deliveryRows.map((row) => [row.method, row]))
   const failed = failedRows.reduce((sum, row) => sum + Number(row.n || 0), 0)
   const payment = paymentRows[0] || {}
+  const revenueLine = formatRevenueLine({
+    packCents: Number(payment.pack_cents || 0),
+    packs: Number(payment.packs || 0),
+    planCents: Number(payment.plan_cents || 0),
+    plans: Number(payment.plans || 0),
+  })
+  const reminderSends = Object.fromEntries(reminderSendRows.map((row) => [row.channel, Number(row.n || 0)]))
+  const reminderSendsLine = formatReminderSendsLine({
+    emails: reminderSends.email || 0,
+    texts: reminderSends.text || 0,
+  })
   const prints = printRows.reduce((sum, row) => sum + Number(row.n || 0), 0)
   const recipientRow = printRows.find((row) => row.order_source === 'recipient') || {}
   const recipientPrints = { n: Number(recipientRow.n || 0), cents: Number(recipientRow.cents || 0) }
@@ -344,20 +364,21 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
     purchases: Number(reminderPurchase.people || 0),
     cents: Number(reminderPurchase.cents || 0),
   })
-  const paidViews = paidFunnel[0].total
-  const paidStarts = paidFunnel[2].total
+  const paidViews = paidCount('view')
+  const paidStarts = paidCount('create_start')
   const cardsSent = Number(sent.email?.cards || 0) + Number(sent.text?.cards || 0)
 
   const dateLabel = periodLabel(kind, startDay, endDay)
 
   const highlights = [
-    ['Revenue', `${money(Number(payment.cents || 0) / 100)} from ${Number(payment.n || 0)} credit purchase${Number(payment.n) === 1 ? '' : 's'}`],
+    ['Revenue', revenueLine.replace(/^Revenue: /, '')],
     ['Cards created', String(Number(cardRows[0]?.n || 0))],
     ['New accounts', String(Number(accountRows[0]?.n || 0))],
     ['Reminders', formatRemindersLine({
       added: Number(reminderRows[0]?.added || 0),
       imported: Number(reminderRows[0]?.imported || 0),
     }).replace(/^Reminders: /, '')],
+    ['Reminders sent', reminderSendsLine.replace(/^Reminders sent: /, '')],
     ['From reminders', reminderTrafficLine.replace(/^From reminders: /, '')],
     ['Cards sent', `${cardsSent} (email ${Number(sent.email?.deliveries || 0)}, text ${Number(sent.text?.deliveries || 0)} deliveries)`],
     [
@@ -393,9 +414,8 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
     '',
     ...highlights.map(([label, value]) => `${label}: ${value}`),
     '',
-    `Ad visitors through the welcome page ${period.word} (paid traffic, test v3):`,
-    ...paidFunnel.map((row) => `  ${row.label}: A ${row.a} · C ${row.b} · total ${row.total}`),
-    `Other (non-ad) welcome visitors: ${otherViews} saw it, ${otherStarts} clicked Create.`,
+    `Other shoppers ${period.word} (welcome page, not from an ad):`,
+    ...otherFunnel.map((row) => `  ${row.label}: ${row.total}`),
     '',
     `Problems: ${problems.length ? problems.join('; ') : 'none'}`,
     `Top occasions: ${occasions.length ? occasions.join(', ') : 'none'}`,
@@ -418,15 +438,14 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
 <table style="border-collapse:collapse;width:100%;margin-bottom:20px;">${highlights
     .map(([label, value]) => `<tr><td style="${cell}font-weight:bold;">${escape(label)}</td><td style="${cell}">${escape(value)}</td></tr>`)
     .join('')}</table>
-<h3 style="margin:0 0 8px;">Ad visitors through the welcome page ${escape(period.word)}</h3>
-<p style="margin:0 0 8px;color:#5f6b6a;font-size:13px;">Paid traffic, welcome test v3. Version A = finished sample cards, Version C = quick start (From, To, Occasion).</p>
-<table style="border-collapse:collapse;width:100%;margin-bottom:8px;">
-<tr><th style="${cell}">Step</th><th style="${num}">Version A</th><th style="${num}">Version C</th><th style="${num}">Total</th></tr>
-${paidFunnel
-  .map((row) => `<tr><td style="${cell}">${escape(row.label)}</td><td style="${num}">${row.a}</td><td style="${num}">${row.b}</td><td style="${num}">${row.total}</td></tr>`)
+<h3 style="margin:0 0 8px;">Other shoppers ${escape(period.word)}</h3>
+<p style="margin:0 0 8px;color:#5f6b6a;font-size:13px;">Welcome page, not from an ad.</p>
+<table style="border-collapse:collapse;width:100%;margin-bottom:20px;">
+<tr><th style="${cell}">Step</th><th style="${num}">People</th></tr>
+${otherFunnel
+  .map((row) => `<tr><td style="${cell}">${escape(row.label)}</td><td style="${num}">${row.total}</td></tr>`)
   .join('')}
 </table>
-<p style="margin:0 0 20px;color:#5f6b6a;font-size:13px;">Other (non-ad) welcome visitors: ${otherViews} saw it, ${otherStarts} clicked Create.</p>
 <h3 style="margin:0 0 8px;">Also ${escape(period.word)}</h3>
 <ul style="margin:0 0 20px;padding-left:20px;line-height:1.6;">
 <li><strong>Problems:</strong> ${escape(problems.length ? problems.join('; ') : 'none')}</li>

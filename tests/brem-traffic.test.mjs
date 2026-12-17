@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import ts from 'typescript'
 import { recordPartnerEvent } from '../worker/partner-traffic.js'
-import { formatBremLine, formatReminderTrafficLine, formatRemindersLine } from '../worker/daily-report.js'
+import { formatBremLine, formatReminderSendsLine, formatReminderTrafficLine, formatRemindersLine, formatRevenueLine } from '../worker/daily-report.js'
 
 const output = ts.transpileModule(readFileSync(new URL('../src/trafficAttribution.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2023 },
@@ -81,6 +81,20 @@ test('a Birthday Reminders visit is counted once per person per day', async () =
 test('the report line counts reminders added and imported', () => {
   assert.equal(formatRemindersLine({ added: 3, imported: 120 }), 'Reminders: 3 added, 120 imported')
   assert.equal(formatRemindersLine(), 'Reminders: 0 added, 0 imported')
+})
+
+test('the report line counts reminder emails and texts that went out', () => {
+  assert.equal(formatReminderSendsLine({ emails: 18, texts: 2 }), 'Reminders sent: 18 emails, 2 texts')
+  assert.equal(formatReminderSendsLine({ emails: 1, texts: 1 }), 'Reminders sent: 1 email, 1 text')
+  assert.equal(formatReminderSendsLine(), 'Reminders sent: 0 emails, 0 texts')
+})
+
+test('the report line splits credit packs from yearly plans', () => {
+  assert.equal(
+    formatRevenueLine({ packCents: 500, packs: 1, planCents: 4000, plans: 4 }),
+    'Revenue: $5.00 from 1 credit pack, $40.00 from 4 yearly plans',
+  )
+  assert.equal(formatRevenueLine(), 'Revenue: $0.00 from 0 credit packs, $0.00 from 0 yearly plans')
 })
 
 test('a reminder link is its own visit, and it replaces an older direct visit', () => {
