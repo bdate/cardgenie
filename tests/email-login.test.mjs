@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { emailLoginPhoneKey, isEmailLoginKey, upsertUserOnEmailLogin } from '../worker/account-db.js'
+import { contactSignInValue, emailLoginPhoneKey, isEmailLoginKey, upsertUserOnEmailLogin } from '../worker/account-db.js'
 
 const database = () => {
   const db = new DatabaseSync(':memory:')
@@ -103,4 +103,11 @@ test('an email already saved on a phone account opens that account', async () =>
   assert.equal(signedIn.phoneE164, '+14155550100')
   assert.equal(signedIn.isNew, false)
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM users').get().n, 1)
+})
+
+test('a contact note shows the email when that is how they signed in', () => {
+  assert.equal(contactSignInValue({ phoneE164: '+14155550100' }), '+14155550100')
+  assert.equal(contactSignInValue({ phoneE164: '', email: 'ada@example.com' }), 'ada@example.com')
+  assert.equal(contactSignInValue({ phoneE164: 'email:ada@example.com' }), 'ada@example.com')
+  assert.equal(contactSignInValue(null), 'Not signed in')
 })

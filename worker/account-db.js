@@ -285,6 +285,18 @@ export const emailLoginPhoneKey = (email) => `email:${String(email || '').trim()
 
 export const isEmailLoginKey = (phone) => String(phone || '').startsWith('email:')
 
+export const deletedUserKey = (userId) => `deleted-user:${userId}`
+
+/** Phone when they signed in by text. Email when they signed in by email. */
+export const contactSignInValue = (session) => {
+  const phone = String(session?.phoneE164 || '').trim()
+  if (phone && !isEmailLoginKey(phone)) return phone
+  const email = String(session?.email || '').trim()
+  if (email) return email
+  if (isEmailLoginKey(phone)) return phone.slice('email:'.length)
+  return 'Not signed in'
+}
+
 const publicPhone = (phone) => (isEmailLoginKey(phone) ? '' : phone || '')
 
 const getUserByPhone = async (db, phoneE164) =>
@@ -511,7 +523,7 @@ export const ensureAccountUser = async (env, { userId, phoneE164 }) => {
     return null
   }
 
-  if (env.CARD_STORE && (await env.CARD_STORE.get(`deleted-user:${userId}`))) {
+  if (env.CARD_STORE && (await env.CARD_STORE.get(deletedUserKey(userId)))) {
     return null
   }
 

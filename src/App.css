@@ -4137,6 +4137,43 @@ textarea:focus {
   font-weight: 700;
 }
 
+.account-delete {
+  margin-top: 22px;
+}
+
+.account-delete p {
+  margin: 0 0 12px;
+}
+
+.account-delete-next {
+  display: block;
+  margin-top: 4px;
+}
+
+.account-delete .account-delete-button {
+  background: var(--gcu-dark-teal);
+  box-shadow: none;
+}
+
+.account-delete .account-delete-button:hover {
+  box-shadow: none;
+}
+
+.account-delete .account-delete-button[aria-busy="true"]::before {
+  border-color: rgba(245, 158, 51, 0.35);
+  border-top-color: var(--gcu-orange);
+}
+
+.account-delete-resend {
+  margin-top: 12px;
+}
+
+.account-deleted-notice {
+  margin: 0 0 12px;
+  color: var(--gcu-dark-teal);
+  font-weight: 700;
+}
+
 .account-code-row {
   display: grid;
   gap: 10px;

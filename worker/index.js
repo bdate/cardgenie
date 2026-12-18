@@ -12,6 +12,7 @@ import { reminderPlanById } from './reminder-dates.js'
 import OpenAI from 'openai'
 import Stripe from 'stripe'
 import { migrateAssetsToR2 } from './assets.js'
+import { accountDeleteDestination, accountPlanUntil, deleteCodeKey, deleteUserAccount } from './account-delete.js'
 import { currentQuarter, deliverDueGcuSends, getArtistPayouts, handleGcuRequest, loadGiftPrintFiles, matchGcuPath } from './gcu.js'
 import { galleryDuplicateKey, selectVisibleGalleryCards } from './gallery-cards.js'
 import { addHit, checkRateLimits, cleanupRateLimits, countHit, nowSeconds, peekCount } from './rate-limits.js'
@@ -28,6 +29,8 @@ import {
   accountDbReady,
   applyCreditChange,
   createTestimonial,
+  contactSignInValue,
+  deletedUserKey,
   ensureAccountUser,
   findUserByPhone,
   getAccountForSession,
@@ -2059,11 +2062,16 @@ const handleContact = async (request, env) => {
   }
 
   const session = await getAccountSession(env, readAccountToken(request))
+  let signedIn = contactSignInValue(session)
+  if (signedIn === 'Not signed in' && session?.userId && env.ACCOUNT_DB) {
+    const user = await env.ACCOUNT_DB.prepare('SELECT email, phone_e164 FROM users WHERE id = ?').bind(session.userId).first()
+    signedIn = contactSignInValue({ phoneE164: user?.phone_e164 || '', email: user?.email || '' })
+  }
   const details = [
     ['Name', name],
     ['Email', email],
     ['Topic', topic],
-    ['Signed-in phone', session?.phoneE164 || 'Not signed in'],
+    ['Signed in', signedIn],
     ['Card ID', String(body.cardId || '').slice(0, 80) || 'None'],
     ['Page', String(body.page || '').slice(0, 300)],
     ['Browser', (request.headers.get('User-Agent') || '').slice(0, 300)],
@@ -3570,7 +3578,7 @@ const getAccountSession = async (env, token) => {
 
   const session = (await env.CARD_STORE.get(`session:${token}`, 'json')) || null
   if (!session?.userId) return session
-  if (await env.CARD_STORE.get(`deleted-user:${session.userId}`)) {
+  if (await env.CARD_STORE.get(deletedUserKey(session.userId))) {
     await env.CARD_STORE.delete(`session:${token}`)
     return null
   }
@@ -3583,6 +3591,176 @@ const handleAccountLogout = async (request, env) => {
     await env.CARD_STORE.delete(`session:${token}`)
   }
   return jsonResponse(request, env, { ok: true })
+}
+
+const deleteCodeEmail = (code) => ({
+  subject: 'Your Card Genie code',
+  fromName: 'Card Genie',
+  text: `Your code to delete your Card Genie account is ${code}. It expires in 10 minutes. If you did not ask for this, you can ignore this email.`,
+  html: `<p>Your code to delete your Card Genie account is <strong>${code}</strong>.</p><p>It expires in 10 minutes. If you did not ask for this, you can ignore this email.</p>`,
+})
+
+const signedInUserForDelete = async (request, env) => {
+  const session = await getAccountSession(env, readAccountToken(request))
+  if (!session?.userId || !env.ACCOUNT_DB || !env.CARD_STORE) return { session: null, user: null }
+  const user = await env.ACCOUNT_DB.prepare('SELECT * FROM users WHERE id = ?').bind(session.userId).first()
+  if (!user || user.status === 'blocked') return { session: null, user: null }
+  return { session, user }
+}
+
+const rejectDeleteCode = async (env, { otpKey, challenge, failedKey }) => {
+  await addHit(env, failedKey, DAY)
+  await env.CARD_STORE.put(
+    otpKey,
+    JSON.stringify({ ...challenge, attempts: (challenge.attempts || 0) + 1 }),
+    { expirationTtl: otpTtlSeconds },
+  )
+}
+
+const handleStartAccountDelete = async (request, env) => {
+  try {
+    const { user } = await signedInUserForDelete(request, env)
+    if (!user) return jsonResponse(request, env, { error: 'Sign in to delete your account.' }, 401)
+    const destination = accountDeleteDestination(user)
+    if (!destination) {
+      return jsonResponse(request, env, { error: 'This account has no phone or email to send a code to.' }, 400)
+    }
+
+    const otpKey = deleteCodeKey(user.id)
+    const existing = (await env.CARD_STORE.get(otpKey, 'json')) || null
+    if (existing?.sentAt && Date.now() - existing.sentAt < 30 * 1000) {
+      return jsonResponse(request, env, { error: 'Please wait a moment before requesting another code.' }, 429)
+    }
+
+    const testPhone = destination.channel === 'phone' && destination.to === TEST_LOGIN_PHONE
+    if (!testPhone) {
+      const ipLimited = await checkRateLimits(env, `otp-ip:${clientIp(request)}`, OTP_IP_LIMITS)
+      const destLimited = ipLimited
+        ? null
+        : await checkRateLimits(env, `otp-delete:${destination.to}`, OTP_PHONE_LIMITS)
+      if (ipLimited || destLimited) {
+        return rateLimitedResponse(
+          request,
+          env,
+          ipLimited || destLimited,
+          'You’ve asked for several codes in a short time. Please wait a little while, then try again.',
+        )
+      }
+      const volume = await trackDailyVolume(env, 'otp')
+      if (volume.paused) {
+        return jsonResponse(
+          request,
+          env,
+          { error: 'We can’t send a code right now. Please try again later, or email support@card-genie.com.', code: 'busy' },
+          503,
+        )
+      }
+    }
+
+    if (testPhone) {
+      if (testLoginCode(env).length !== 6) {
+        return jsonResponse(request, env, { error: 'The test number is not set up.' }, 400)
+      }
+      await env.CARD_STORE.put(
+        otpKey,
+        JSON.stringify({ codeHash: await hashSecret(testLoginCode(env)), attempts: 0, sentAt: Date.now(), to: destination.to }),
+        { expirationTtl: otpTtlSeconds },
+      )
+    } else if (destination.channel === 'email') {
+      const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0')
+      await env.CARD_STORE.put(
+        otpKey,
+        JSON.stringify({ codeHash: await hashSecret(code), attempts: 0, sentAt: Date.now(), to: destination.to }),
+        { expirationTtl: otpTtlSeconds },
+      )
+      await sendSendGridEmailDelivery({ env, to: destination.to, copy: deleteCodeEmail(code) })
+    } else {
+      const verifyServiceSid = await getVerifyServiceSid(env, 'cardGenie')
+      if (verifyServiceSid) {
+        await startVerifyCode(env, verifyServiceSid, destination.to)
+        await env.CARD_STORE.put(
+          otpKey,
+          JSON.stringify({ verifyServiceSid, attempts: 0, sentAt: Date.now(), to: destination.to }),
+          { expirationTtl: otpTtlSeconds },
+        )
+      } else {
+        const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0')
+        await env.CARD_STORE.put(
+          otpKey,
+          JSON.stringify({ codeHash: await hashSecret(code), attempts: 0, sentAt: Date.now(), to: destination.to }),
+          { expirationTtl: otpTtlSeconds },
+        )
+        await sendAccountSms({
+          env,
+          to: destination.to,
+          body: `Your Card Genie code to delete your account is ${code}. It expires in 10 minutes.`,
+        })
+      }
+    }
+
+    return jsonResponse(request, env, {
+      ok: true,
+      channel: destination.channel,
+      sentTo: destination.to,
+      planUntil: await accountPlanUntil(env.ACCOUNT_DB, user.id),
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to send a code.'
+    return jsonResponse(request, env, { error: message }, 400)
+  }
+}
+
+const handleConfirmAccountDelete = async (request, env) => {
+  try {
+    const { session, user } = await signedInUserForDelete(request, env)
+    if (!user) return jsonResponse(request, env, { error: 'Sign in to delete your account.' }, 401)
+    const body = (await readJson(request)) || {}
+    const cleanCode = String(body.code || '').replace(/\D/g, '')
+    if (cleanCode.length !== 6) {
+      return jsonResponse(request, env, { error: 'Enter the 6-digit code.' }, 400)
+    }
+
+    const failedKey = `otp-fail:delete:${user.id}`
+    if ((await peekCount(env, failedKey, DAY)) >= OTP_FAILED_TRIES_PER_DAY) {
+      return jsonResponse(
+        request,
+        env,
+        { error: 'Too many wrong codes today. Please try again tomorrow, or email support@card-genie.com.', code: 'rate_limited' },
+        429,
+      )
+    }
+
+    const otpKey = deleteCodeKey(user.id)
+    const challenge = await env.CARD_STORE.get(otpKey, 'json')
+    if (!challenge) return jsonResponse(request, env, { error: 'That code expired. Request a new one.' }, 400)
+    if ((challenge.attempts || 0) >= 5) {
+      return jsonResponse(request, env, { error: 'Too many tries. Request a new code.' }, 400)
+    }
+
+    const destination = accountDeleteDestination(user)
+    if (challenge.verifyServiceSid) {
+      const outcome = await checkVerifyCode(env, challenge.verifyServiceSid, destination?.to, cleanCode)
+      if (outcome === 'expired') {
+        await env.CARD_STORE.delete(otpKey)
+        return jsonResponse(request, env, { error: 'That code expired. Request a new one.' }, 400)
+      }
+      if (outcome !== 'approved') {
+        await rejectDeleteCode(env, { otpKey, challenge, failedKey })
+        return jsonResponse(request, env, { error: 'That code does not match. Try again.' }, 400)
+      }
+    } else if ((await hashSecret(cleanCode)) !== challenge.codeHash) {
+      await rejectDeleteCode(env, { otpKey, challenge, failedKey })
+      return jsonResponse(request, env, { error: 'That code does not match. Try again.' }, 400)
+    }
+
+    await deleteUserAccount(env, user)
+    await env.CARD_STORE.delete(otpKey)
+    if (session.token) await env.CARD_STORE.delete(`session:${session.token}`)
+    return jsonResponse(request, env, { ok: true })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to delete the account.'
+    return jsonResponse(request, env, { error: message }, 400)
+  }
 }
 
 /** TEST_LOGIN_PHONE is fictional: no text is sent, the code is the TEST_LOGIN_CODE secret, and every sign-in starts a brand-new account with 0 credits. */
@@ -10160,6 +10338,14 @@ const handleRequest = async (request, env, ctx) => {
 
   if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
     return handleAccountLogout(request, env)
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/account/delete/start') {
+    return handleStartAccountDelete(request, env)
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/account/delete') {
+    return handleConfirmAccountDelete(request, env)
   }
 
   if (request.method === 'GET' && url.pathname === '/api/account') {

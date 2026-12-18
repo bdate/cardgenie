@@ -3634,6 +3634,14 @@ function App() {
     preferredName?: string
     mailingAddress?: MailingAddress | null
   } | null>(null)
+  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false)
+  const [deleteAccountCode, setDeleteAccountCode] = useState('')
+  const [deleteAccountSentTo, setDeleteAccountSentTo] = useState('')
+  const [deleteAccountChannel, setDeleteAccountChannel] = useState<'phone' | 'email' | ''>('')
+  const [deleteAccountPlanUntil, setDeleteAccountPlanUntil] = useState('')
+  const [deleteAccountBusy, setDeleteAccountBusy] = useState('')
+  const [deleteAccountError, setDeleteAccountError] = useState('')
+  const [accountDeletedNotice, setAccountDeletedNotice] = useState(false)
   const [isSendingAccountCode, setIsSendingAccountCode] = useState(false)
   const [isVerifyingAccountCode, setIsVerifyingAccountCode] = useState(false)
   const [deliveryLogs, setDeliveryLogs] = useState<DeliveryLog[]>([])
@@ -8255,6 +8263,54 @@ function App() {
     }
   }
 
+  const requestDeleteCode = async () => {
+    if (!accountSession?.token || deleteAccountBusy) return
+    setDeleteAccountBusy('start')
+    setDeleteAccountError('')
+    try {
+      const response = await fetch(apiUrl('/api/account/delete/start'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${accountSession.token}` },
+      })
+      const data = await getApiJson(response, 'Unable to send a code.')
+      if (!response.ok) throw new Error(data.error || 'Unable to send a code.')
+      setDeleteAccountChannel(data.channel === 'email' ? 'email' : 'phone')
+      setDeleteAccountSentTo(String(data.sentTo || ''))
+      setDeleteAccountPlanUntil(String(data.planUntil || ''))
+    } catch (caughtError) {
+      setDeleteAccountError(caughtError instanceof Error ? caughtError.message : 'Unable to send a code.')
+    } finally {
+      setDeleteAccountBusy('')
+    }
+  }
+
+  const confirmDeleteAccount = async () => {
+    if (!accountSession?.token || deleteAccountBusy) return
+    const code = deleteAccountCode.replace(/\D/g, '')
+    if (code.length !== 6) {
+      setDeleteAccountError('Enter the 6-digit code.')
+      return
+    }
+    setDeleteAccountBusy('confirm')
+    setDeleteAccountError('')
+    try {
+      const response = await fetch(apiUrl('/api/account/delete'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accountSession.token}` },
+        body: JSON.stringify({ code }),
+      })
+      const data = await getApiJson(response, 'Unable to delete the account.')
+      if (!response.ok) throw new Error(data.error || 'Unable to delete the account.')
+      window.localStorage.removeItem(accountSessionStorageKey)
+      window.localStorage.removeItem(creditStorageKey)
+      setAccountSession(null)
+      setAccountDeletedNotice(true)
+    } catch (caughtError) {
+      setDeleteAccountError(caughtError instanceof Error ? caughtError.message : 'Unable to delete the account.')
+      setDeleteAccountBusy('')
+    }
+  }
+
   const signOutAccount = async () => {
     const token = accountSession?.token
     if (token) {
@@ -12543,6 +12599,102 @@ function App() {
                 ))}
               </nav>
             )}
+            {accountHome && (
+              <div className="account-delete">
+                {!deleteAccountOpen ? (
+                  <button
+                    className="text-action-link"
+                    type="button"
+                    onClick={() => {
+                      setDeleteAccountOpen(true)
+                      setDeleteAccountError('')
+                    }}
+                  >
+                    Delete account
+                  </button>
+                ) : (
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      void (deleteAccountSentTo ? confirmDeleteAccount() : requestDeleteCode())
+                    }}
+                  >
+                    <p>
+                      We’ll send a code to the phone or email you use to sign in.
+                      <span className="account-delete-next">Your dates, cards, and credits are removed.</span>
+                    </p>
+                    {deleteAccountSentTo ? (
+                      <>
+                        <p>
+                          Enter the 6-digit code we {deleteAccountChannel === 'email' ? 'emailed' : 'texted'} to{' '}
+                          <strong>
+                            {deleteAccountChannel === 'email'
+                              ? deleteAccountSentTo
+                              : formatPhoneNumberDisplay(deleteAccountSentTo)}
+                          </strong>
+                          .
+                        </p>
+                        {deleteAccountPlanUntil && !Number.isNaN(Date.parse(deleteAccountPlanUntil)) && (
+                          <p>
+                            Your yearly plan is on through{' '}
+                            {new Date(deleteAccountPlanUntil).toLocaleDateString('en-US', {
+                              month: 'long',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })}
+                            . Deleting the account ends the plan.
+                            <span className="account-delete-next">The charge stays unless you ask us to return it.</span>
+                          </p>
+                        )}
+                        <label>
+                          Code
+                          <input
+                            inputMode="numeric"
+                            autoComplete="one-time-code"
+                            maxLength={6}
+                            value={deleteAccountCode}
+                            onChange={(event) => setDeleteAccountCode(event.target.value.replace(/\D/g, ''))}
+                            placeholder="6-digit code"
+                          />
+                        </label>
+                        {deleteAccountError && <div className="field-notice">{deleteAccountError}</div>}
+                        <button
+                          className="primary-button account-delete-button"
+                          type="submit"
+                          disabled={deleteAccountBusy !== '' || deleteAccountCode.length !== 6}
+                          aria-busy={deleteAccountBusy === 'confirm'}
+                        >
+                          {deleteAccountBusy === 'confirm' ? 'Deleting…' : 'Delete account'}
+                        </button>
+                        <p className="account-delete-resend">
+                          <button
+                            className="text-action-link"
+                            type="button"
+                            disabled={deleteAccountBusy !== ''}
+                            aria-busy={deleteAccountBusy === 'start'}
+                            onClick={() => void requestDeleteCode()}
+                          >
+                            {deleteAccountBusy === 'start' ? 'Sending…' : 'Send a new code'}
+                          </button>
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        {deleteAccountError && <div className="field-notice">{deleteAccountError}</div>}
+                        <button
+                          className="primary-button"
+                          type="submit"
+                          disabled={deleteAccountBusy !== ''}
+                          aria-busy={deleteAccountBusy === 'start'}
+                        >
+                          {deleteAccountBusy === 'start' ? 'Sending…' : 'Send a code'}
+                        </button>
+                      </>
+                    )}
+                  </form>
+                )}
+              </div>
+            )}
             </>
           ) : (
             <form
@@ -12552,6 +12704,7 @@ function App() {
                 void (accountCodeSentTo ? verifyAccountCode() : requestAccountCode())
               }}
             >
+              {accountDeletedNotice && <p className="account-deleted-notice">Your account has been deleted.</p>}
               <h2>Register or sign in</h2>
               {accountCodeSentTo ? (
                 <>
