@@ -3568,7 +3568,13 @@ const getAccountSession = async (env, token) => {
     return null
   }
 
-  return (await env.CARD_STORE.get(`session:${token}`, 'json')) || null
+  const session = (await env.CARD_STORE.get(`session:${token}`, 'json')) || null
+  if (!session?.userId) return session
+  if (await env.CARD_STORE.get(`deleted-user:${session.userId}`)) {
+    await env.CARD_STORE.delete(`session:${token}`)
+    return null
+  }
+  return session
 }
 
 const handleAccountLogout = async (request, env) => {

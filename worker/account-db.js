@@ -511,6 +511,10 @@ export const ensureAccountUser = async (env, { userId, phoneE164 }) => {
     return null
   }
 
+  if (env.CARD_STORE && (await env.CARD_STORE.get(`deleted-user:${userId}`))) {
+    return null
+  }
+
   const existing = await getUserById(env.ACCOUNT_DB, userId)
   if (existing) {
     return mapUser(existing)
