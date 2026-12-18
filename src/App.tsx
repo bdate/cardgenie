@@ -3634,7 +3634,6 @@ function App() {
     preferredName?: string
     mailingAddress?: MailingAddress | null
   } | null>(null)
-  const [deleteAccountOpen, setDeleteAccountOpen] = useState(false)
   const [deleteAccountCode, setDeleteAccountCode] = useState('')
   const [deleteAccountSentTo, setDeleteAccountSentTo] = useState('')
   const [deleteAccountChannel, setDeleteAccountChannel] = useState<'phone' | 'email' | ''>('')
@@ -12599,20 +12598,8 @@ function App() {
                 ))}
               </nav>
             )}
-            {accountHome && (
+            {accountPage === 'delete' && (
               <div className="account-delete">
-                {!deleteAccountOpen ? (
-                  <button
-                    className="text-action-link"
-                    type="button"
-                    onClick={() => {
-                      setDeleteAccountOpen(true)
-                      setDeleteAccountError('')
-                    }}
-                  >
-                    Delete account
-                  </button>
-                ) : (
                   <form
                     onSubmit={(event) => {
                       event.preventDefault()
@@ -12620,10 +12607,13 @@ function App() {
                     }}
                   >
                     <p>
-                      We’ll send a code to the phone or email you use to sign in.
-                      <span className="account-delete-next">Your dates, cards, and credits are removed.</span>
+                      Are you sure?
+                      <span className="account-delete-next">
+                        This will delete your dates, cards,{' '}
+                        <span className="account-delete-phone-break">credits, and sign-in.</span>
+                      </span>
                     </p>
-                    {deleteAccountSentTo ? (
+                    {deleteAccountSentTo && (
                       <>
                         <p>
                           Enter the 6-digit code we {deleteAccountChannel === 'email' ? 'emailed' : 'texted'} to{' '}
@@ -12643,7 +12633,7 @@ function App() {
                               year: 'numeric',
                             })}
                             . Deleting the account ends the plan.
-                            <span className="account-delete-next">The charge stays unless you ask us to return it.</span>
+                            <span className="account-delete-next">The charge for that year stays.</span>
                           </p>
                         )}
                         <label>
@@ -12657,42 +12647,31 @@ function App() {
                             placeholder="6-digit code"
                           />
                         </label>
-                        {deleteAccountError && <div className="field-notice">{deleteAccountError}</div>}
-                        <button
-                          className="primary-button account-delete-button"
-                          type="submit"
-                          disabled={deleteAccountBusy !== '' || deleteAccountCode.length !== 6}
-                          aria-busy={deleteAccountBusy === 'confirm'}
-                        >
-                          {deleteAccountBusy === 'confirm' ? 'Deleting…' : 'Delete account'}
-                        </button>
-                        <p className="account-delete-resend">
-                          <button
-                            className="text-action-link"
-                            type="button"
-                            disabled={deleteAccountBusy !== ''}
-                            aria-busy={deleteAccountBusy === 'start'}
-                            onClick={() => void requestDeleteCode()}
-                          >
-                            {deleteAccountBusy === 'start' ? 'Sending…' : 'Send a new code'}
-                          </button>
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        {deleteAccountError && <div className="field-notice">{deleteAccountError}</div>}
-                        <button
-                          className="primary-button"
-                          type="submit"
-                          disabled={deleteAccountBusy !== ''}
-                          aria-busy={deleteAccountBusy === 'start'}
-                        >
-                          {deleteAccountBusy === 'start' ? 'Sending…' : 'Send a code'}
-                        </button>
                       </>
                     )}
+                    {deleteAccountError && <div className="field-notice">{deleteAccountError}</div>}
+                    <button
+                      className="primary-button account-delete-button"
+                      type="submit"
+                      disabled={deleteAccountBusy !== '' || (Boolean(deleteAccountSentTo) && deleteAccountCode.length !== 6)}
+                      aria-busy={deleteAccountBusy !== ''}
+                    >
+                      {deleteAccountBusy === 'confirm' ? 'Deleting…' : deleteAccountBusy === 'start' ? 'Sending…' : 'Delete account'}
+                    </button>
+                    {deleteAccountSentTo && (
+                      <p className="account-delete-resend">
+                        <button
+                          className="text-action-link"
+                          type="button"
+                          disabled={deleteAccountBusy !== ''}
+                          aria-busy={deleteAccountBusy === 'start'}
+                          onClick={() => void requestDeleteCode()}
+                        >
+                          {deleteAccountBusy === 'start' ? 'Sending…' : 'Send a new code'}
+                        </button>
+                      </p>
+                    )}
                   </form>
-                )}
               </div>
             )}
             </>

@@ -27,6 +27,10 @@ export const accountPages = {
     title: 'Printed cards',
     blurb: 'Cards ordered in the mail.',
   },
+  delete: {
+    title: 'Delete account',
+    blurb: 'Your dates, cards, credits, and sign-in.',
+  },
 } as const
 
 export type AccountPageId = keyof typeof accountPages
@@ -39,11 +43,12 @@ export const accountSectionLinks = [
   { href: '/account/cards', label: 'Cards and sends', detail: 'Cards you’ve made and where they went.' },
   { href: '/account/credits', label: 'Credit activity', detail: 'Credits added and used.' },
   { href: '/account/printed', label: 'Printed cards', detail: 'Cards ordered in the mail.' },
+  { href: '/account/delete', label: 'Delete account', detail: 'Your dates, cards, credits, and sign-in.' },
 ] as const
 
 /** Same page with or without the trailing slash. Unknown account paths are not a page. */
 export const accountPageFromPath = (pathname: string): AccountPageId | null => {
-  const match = pathname.match(/^\/account(?:\/(profile|recipients|scheduled|cards|credits|printed))?\/?$/i)
+  const match = pathname.match(/^\/account(?:\/(profile|recipients|scheduled|cards|credits|printed|delete))?\/?$/i)
   if (!match) return null
   return (match[1]?.toLowerCase() as AccountPageId | undefined) || 'home'
 }

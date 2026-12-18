@@ -4150,6 +4150,12 @@ textarea:focus {
   margin-top: 4px;
 }
 
+@media (max-width: 650px) {
+  .account-delete-phone-break {
+    display: block;
+  }
+}
+
 .account-delete .account-delete-button {
   background: var(--gcu-dark-teal);
   box-shadow: none;

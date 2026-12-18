@@ -19,6 +19,8 @@ test('account pages open with or without a trailing slash', () => {
   assert.equal(accountPageFromPath('/account/cards/'), 'cards')
   assert.equal(accountPageFromPath('/account/credits'), 'credits')
   assert.equal(accountPageFromPath('/account/printed/'), 'printed')
+  assert.equal(accountPageFromPath('/account/delete'), 'delete')
+  assert.equal(accountPageFromPath('/account/delete/'), 'delete')
   assert.equal(accountPageFromPath('/account/reminders'), null)
   assert.equal(accountPageFromPath('/reminders'), null)
 })

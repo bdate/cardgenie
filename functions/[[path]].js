@@ -4,7 +4,7 @@
 const API_ORIGIN = 'https://api.card-genie.com'
 const REMINDER_WELCOME = /^\/welcome\/(gcu|brem|reminders)\/?$/i
 const REMINDERS_PAGE = /^\/reminders(?:\/plan)?\/?$/i
-const ACCOUNT_PAGE = /^\/account(?:\/(?:profile|recipients|scheduled|cards|credits|printed))?\/?$/i
+const ACCOUNT_PAGE = /^\/account(?:\/(?:profile|recipients|scheduled|cards|credits|printed|delete))?\/?$/i
 
 export const onRequestGet = async ({ request, env, next }) => {
   const path = new URL(request.url).pathname
