@@ -4771,7 +4771,7 @@ select.is-placeholder option {
 .admin-gallery-tile img {
   display: block;
   width: 100%;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: var(--card-cover-width) / var(--card-cover-height);
   object-fit: cover;
   background: #e8f3f1;
 }
@@ -4779,7 +4779,7 @@ select.is-placeholder option {
 .admin-gallery-missing {
   display: grid;
   place-items: center;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: var(--card-cover-width) / var(--card-cover-height);
   background: #eef6f4;
   color: var(--gcu-grey);
   font-size: 0.82rem;
@@ -4890,10 +4890,20 @@ select.is-placeholder option {
   align-items: start;
 }
 
+.admin-gallery-lightbox-cover {
+  display: flex;
+  justify-content: center;
+}
+
+.admin-gallery-lightbox-cover .cover-mark-frame {
+  width: min(100%, calc(min(70vh, 640px) * var(--card-cover-width) / var(--card-cover-height)));
+  aspect-ratio: var(--card-cover-width) / var(--card-cover-height);
+}
+
 .admin-gallery-lightbox-cover img {
   display: block;
   width: 100%;
-  max-height: min(70vh, 640px);
+  height: 100%;
   object-fit: contain;
   border-radius: 16px;
   background: #e8f3f1;
@@ -5000,8 +5010,8 @@ select.is-placeholder option {
     grid-template-columns: 1fr;
   }
 
-  .admin-gallery-lightbox-cover img {
-    max-height: 48vh;
+  .admin-gallery-lightbox-cover .cover-mark-frame {
+    width: min(100%, calc(48vh * var(--card-cover-width) / var(--card-cover-height)));
   }
 }
 
