@@ -97,7 +97,7 @@ const monthDay = (month, day) => {
   return label && day ? `${label} ${Number(day)}` : ''
 }
 
-export const buildReminderEmail = ({ reminder, offset, eventYear, link, stop, assetBase = ASSET_BASE }) => {
+export const buildReminderEmail = ({ reminder, offset, eventYear, link, stop, assetBase = ASSET_BASE, planCredits = false }) => {
   const name = String(reminder?.name || 'Someone').trim() || 'Someone'
   const occasion = occasionName(reminder)
   const lower = occasion.toLowerCase()
@@ -113,7 +113,7 @@ export const buildReminderEmail = ({ reminder, offset, eventYear, link, stop, as
   }))
   const subject = age ? `${name} turns ${age} ${when}` : `${name}'s ${lower} is ${when}`
   const headline = subject
-  const detail = `${date ? `${date}. ` : ''}Make ${first} a custom ${lower} card. It only takes a minute.`
+  const detail = `${date ? `${date}. ` : ''}Make ${first} a custom ${lower} card. It only takes a minute.${planCredits ? ' Your plan includes credits to send it.' : ''}`
   const buttonText = `Make ${first} a personalized ${lower} card`
   const text = [
     `${headline}.`,

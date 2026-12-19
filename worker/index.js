@@ -9,6 +9,16 @@ import {
   saveReminderSettings,
 } from './reminders.js'
 import { reminderPlanById } from './reminder-dates.js'
+import {
+  UNSENT_FOLLOWUP_BATCH,
+  UNSENT_FOLLOWUP_OPTOUT_PREFIX,
+  UNSENT_FOLLOWUP_SENT_PREFIX,
+  buildUnsentFollowUpCopy,
+  isFollowUpAdminPhone,
+  isUnsentFollowUpHour,
+  shopperFollowUpContact,
+  unsentFollowUpWindow,
+} from './unsent-followup.js'
 import OpenAI from 'openai'
 import Stripe from 'stripe'
 import { migrateAssetsToR2 } from './assets.js'
@@ -95,6 +105,7 @@ import {
   hasCoverThumb,
   putCoverThumbFromDataUrl,
 } from './cover-thumbs.js'
+import { shouldWatermarkCover, watermarkCoverBytes } from './cover-watermark.js'
 import {
   backfillCreatedCardRecipients,
   backfillRecipients,
@@ -1723,6 +1734,72 @@ const getCardSummary = (record, request, env) => {
 const getEmailCoverUrl = (request, env, cardId) =>
   `${String(env.PUBLIC_API_URL || '').replace(/\/$/, '') || new URL(request.url).origin}/c/${encodeURIComponent(cardId)}/cover`
 
+const cardHasRecipientSend = async (env, cardId) => {
+  if (!env.ACCOUNT_DB || !cardId) {
+    return false
+  }
+
+  try {
+    const row = await env.ACCOUNT_DB.prepare(
+      `SELECT id FROM deliveries WHERE card_id = ? AND status = 'sent' AND COALESCE(is_sender_copy, 0) = 0 LIMIT 1`,
+    )
+      .bind(cardId)
+      .first()
+    return Boolean(row?.id)
+  } catch (error) {
+    console.error('Unable to check whether the card was sent.', error)
+    return false
+  }
+}
+
+const loadCoverImageBytes = async (imageUrl) => {
+  const parsed = parseDataImage(imageUrl)
+  if (parsed) {
+    return parsed.bytes
+  }
+
+  if (isOwnAssetUrl(imageUrl)) {
+    const response = await fetch(imageUrl)
+    if (!response.ok) {
+      return null
+    }
+    return new Uint8Array(await response.arrayBuffer())
+  }
+
+  return null
+}
+
+const coverImageResponse = (bytes, { sent }) =>
+  new Response(bytes, {
+    status: 200,
+    headers: {
+      'Content-Type': safeImageContentType(bytes),
+      'Cache-Control': sent ? 'public, max-age=60, must-revalidate' : 'private, max-age=30, must-revalidate',
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  })
+
+const previewCardSummary = async (record, request, env, { clean = false } = {}) => {
+  const summary = getCardSummary(record, request, env)
+  if (clean || !summary?.card?.imageUrl) {
+    return summary
+  }
+
+  const sent = await cardHasRecipientSend(env, record.id)
+  if (!shouldWatermarkCover(sent)) {
+    return summary
+  }
+
+  return {
+    ...summary,
+    card: {
+      ...summary.card,
+      imageUrl: getEmailCoverUrl(request, env, record.id),
+    },
+  }
+}
+
 const buildCoverThumbnailHtml = (coverUrl, alt = 'Card cover', href = '') => {
   const img = `<img
             src="${coverUrl}"
@@ -3097,7 +3174,10 @@ const handleGetCard = async (request, env, cardId) => {
     return jsonResponse(request, env, { error: 'Card not found.' }, 404)
   }
 
-  return jsonResponse(request, env, getCardSummary(record, request, env))
+  const session = await getAccountSession(env, readAccountToken(request))
+  const editKey = request.headers.get('X-Card-Edit-Key') || ''
+  const clean = await canEditCard(env, record, { editKey, session })
+  return jsonResponse(request, env, await previewCardSummary(record, request, env, { clean }))
 }
 
 const handleListCardCoverRevisions = async (request, env, cardId) => {
@@ -3366,26 +3446,26 @@ const handleShareCover = async (request, env, cardId) => {
     return jsonResponse(request, env, { error: 'Card not found.' }, 404)
   }
 
-  const parsed = parseDataImage(imageUrl)
-
-    if (parsed) {
-    return new Response(parsed.bytes, {
-      status: 200,
-      headers: {
-        'Content-Type': safeImageContentType(parsed.bytes),
-        // Covers change on revise; avoid shipping a stale cached original after edits.
-        'Cache-Control': 'public, max-age=60, must-revalidate',
-        'Access-Control-Allow-Origin': '*',
-        'X-Content-Type-Options': 'nosniff',
-      },
-    })
+  const sent = await cardHasRecipientSend(env, cardId)
+  const bytes = await loadCoverImageBytes(imageUrl)
+  if (!bytes?.byteLength) {
+    if (sent && isOwnAssetUrl(imageUrl)) {
+      return Response.redirect(imageUrl, 302)
+    }
+    return jsonResponse(request, env, { error: 'Card cover is unavailable.' }, 404)
   }
 
-  if (isOwnAssetUrl(imageUrl)) {
-    return Response.redirect(imageUrl, 302)
+  if (!shouldWatermarkCover(sent)) {
+    return coverImageResponse(bytes, { sent: true })
   }
 
-  return jsonResponse(request, env, { error: 'Card cover is unavailable.' }, 404)
+  try {
+    const marked = await watermarkCoverBytes(bytes)
+    return coverImageResponse(marked, { sent: false })
+  } catch (error) {
+    console.error('Unable to mark the preview cover.', error)
+    return jsonResponse(request, env, { error: 'Card cover is unavailable.' }, 503)
+  }
 }
 
 const handleShareVideo = async (request, env, cardId) => {
@@ -5033,6 +5113,8 @@ const sendDueReminders = async (env) => {
         occasion: row.occasion,
         utm_source: 'reminder',
       })
+      if (row.email) params.set('email', row.email)
+      if (row.phone) params.set('phone', row.phone)
       return `${appUrl}/?${params}`
     },
     unsubscribeUrl: (userId) => reminderOptOutUrl(env, userId),
@@ -5344,18 +5426,44 @@ const handleHideAccountCards = async (request, env) => {
   return jsonResponse(request, env, { ok: true, hidden })
 }
 
-const handleGetCoverThumb = async (request, env, cardId) => {
-  const stored = await getCoverThumbBytes(env, cardId)
-  if (stored) {
-    return new Response(stored.bytes, {
+const thumbImageResponse = async (env, cardId, bytes) => {
+  const sent = await cardHasRecipientSend(env, cardId)
+  if (!shouldWatermarkCover(sent)) {
+    return new Response(bytes, {
       status: 200,
       headers: {
-        'Content-Type': safeImageContentType(stored.bytes),
+        'Content-Type': safeImageContentType(bytes),
         'Cache-Control': 'public, max-age=604800',
         'Access-Control-Allow-Origin': '*',
         'X-Content-Type-Options': 'nosniff',
       },
     })
+  }
+
+  try {
+    const marked = await watermarkCoverBytes(bytes)
+    return new Response(marked, {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/jpeg',
+        'Cache-Control': 'private, max-age=30, must-revalidate',
+        'Access-Control-Allow-Origin': '*',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    })
+  } catch (error) {
+    console.error('Unable to mark the preview thumbnail.', error)
+    return null
+  }
+}
+
+const handleGetCoverThumb = async (request, env, cardId) => {
+  const stored = await getCoverThumbBytes(env, cardId)
+  if (stored) {
+    const response = await thumbImageResponse(env, cardId, stored.bytes)
+    if (response) {
+      return response
+    }
   }
 
   const record = await getCardRecord(env, cardId)
@@ -5364,15 +5472,10 @@ const handleGetCoverThumb = async (request, env, cardId) => {
       await ensureCoverThumbForRecord(env, record)
       const created = await getCoverThumbBytes(env, cardId)
       if (created) {
-        return new Response(created.bytes, {
-          status: 200,
-          headers: {
-            'Content-Type': safeImageContentType(created.bytes),
-            'Cache-Control': 'public, max-age=604800',
-            'Access-Control-Allow-Origin': '*',
-            'X-Content-Type-Options': 'nosniff',
-          },
-        })
+        const response = await thumbImageResponse(env, cardId, created.bytes)
+        if (response) {
+          return response
+        }
       }
     } catch (error) {
       console.error(error)
@@ -9536,6 +9639,93 @@ const sendReviewFollowUpEmails = async (env) => {
   }
 }
 
+const signUnsentOptOut = async (env, userId) => {
+  const secret = String(env.REVIEW_EMAIL_SECRET || '').trim()
+  if (!secret) return ''
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+  const signature = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`unsent-optout:${userId}`))
+  return [...new Uint8Array(signature)].slice(0, 16).map((byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+const unsentOptOutUrl = async (env, userId) => {
+  const token = await signUnsentOptOut(env, userId)
+  const base = String(env.API_PUBLIC_URL || 'https://api.card-genie.com').replace(/\/$/, '')
+  return `${base}/api/cards/unsent-unsubscribe?u=${encodeURIComponent(userId)}&t=${token}`
+}
+
+const sendUnsentCardFollowUps = async (env) => {
+  if (!env.ACCOUNT_DB || !env.CARD_STORE || !env.REVIEW_EMAIL_SECRET || !isUnsentFollowUpHour()) return
+  const { newest, oldest } = unsentFollowUpWindow()
+  const { results = [] } = await env.ACCOUNT_DB.prepare(
+    `SELECT c.id AS card_id, c.user_id, c.recipient_name, c.created_at,
+            u.email, u.phone_e164, u.preferred_name, u.status
+       FROM cards c
+       JOIN users u ON u.id = c.user_id
+      WHERE c.created_at <= ? AND c.created_at >= ?
+        AND COALESCE(u.status, 'active') = 'active'
+        AND NOT EXISTS (
+          SELECT 1 FROM deliveries d
+           WHERE d.card_id = c.id AND d.status = 'sent' AND COALESCE(d.is_sender_copy, 0) = 0
+        )
+        AND c.created_at = (
+          SELECT MAX(newer.created_at) FROM cards newer WHERE newer.user_id = c.user_id
+        )
+      ORDER BY c.created_at
+      LIMIT ?`,
+  )
+    .bind(newest, oldest, UNSENT_FOLLOWUP_BATCH)
+    .all()
+
+  const appUrl = String(env.PUBLIC_APP_URL || 'https://www.card-genie.com').replace(/\/$/, '')
+  for (const row of results) {
+    if (isFollowUpAdminPhone(row.phone_e164) || isAdminPhone(row.phone_e164)) continue
+    const sentKey = `${UNSENT_FOLLOWUP_SENT_PREFIX}${row.card_id}`
+    if (await env.CARD_STORE.get(sentKey)) continue
+    if (await env.CARD_STORE.get(`${UNSENT_FOLLOWUP_OPTOUT_PREFIX}${row.user_id}`)) continue
+    let notifyEmail = ''
+    try {
+      const settings = await env.ACCOUNT_DB.prepare(`SELECT notify_email FROM reminder_settings WHERE user_id = ?`).bind(row.user_id).first()
+      notifyEmail = String(settings?.notify_email || '')
+    } catch {
+      notifyEmail = ''
+    }
+    const contact = shopperFollowUpContact(row, notifyEmail)
+    if (!contact.email && !contact.phone) continue
+    await env.CARD_STORE.put(sentKey, new Date().toISOString())
+    const cardUrl = `${appUrl}/?resume=${encodeURIComponent(row.card_id)}`
+    const copy = buildUnsentFollowUpCopy({
+      name: row.preferred_name,
+      recipientName: row.recipient_name,
+      cardUrl,
+      optOutUrl: await unsentOptOutUrl(env, row.user_id),
+    })
+    try {
+      if (contact.email) await sendEmailDelivery({ env, to: contact.email, copy })
+      else await sendTextDelivery({ env, to: contact.phone, copy: { text: copy.sms } })
+    } catch (error) {
+      console.error('unsent card follow-up failed', row.card_id, error)
+    }
+  }
+}
+
+const handleUnsentFollowUpOptOut = async (request, env) => {
+  const url = new URL(request.url)
+  const userId = String(url.searchParams.get('u') || '').trim()
+  const token = String(url.searchParams.get('t') || '').trim()
+  const expected = userId ? await signUnsentOptOut(env, userId) : ''
+  const ok = Boolean(expected && token && token === expected)
+  if (ok && env.CARD_STORE) {
+    await env.CARD_STORE.put(`${UNSENT_FOLLOWUP_OPTOUT_PREFIX}${userId}`, new Date().toISOString())
+  }
+  const message = ok
+    ? "You're unsubscribed. Card Genie won't send you notes about unsent cards."
+    : 'That unsubscribe link is not valid.'
+  return new Response(`<!doctype html><html><body style="font-family:Arial,sans-serif;padding:32px;color:#24312b;"><p>${message}</p></body></html>`, {
+    status: ok ? 200 : 400,
+    headers: { 'content-type': 'text/html; charset=utf-8' },
+  })
+}
+
 const handleReviewOptOut = async (request, env) => {
   const url = new URL(request.url)
   const userId = String(url.searchParams.get('u') || '').trim()
@@ -10408,6 +10598,10 @@ const handleRequest = async (request, env, ctx) => {
     return handleReviewOptOut(request, env)
   }
 
+  if (request.method === 'GET' && url.pathname === '/api/cards/unsent-unsubscribe') {
+    return handleUnsentFollowUpOptOut(request, env)
+  }
+
   if (request.method === 'POST' && url.pathname === '/api/admin/internal-email') {
     return handleAdminInternalEmail(request, env)
   }
@@ -10757,6 +10951,7 @@ export default {
     }
     ctx.waitUntil(sendScheduledShipmentEmails(env))
     ctx.waitUntil(sendReviewFollowUpEmails(env).catch((error) => console.error('review follow-ups failed', error)))
+    ctx.waitUntil(sendUnsentCardFollowUps(env).catch((error) => console.error('unsent card follow-ups failed', error)))
     ctx.waitUntil(sendDueReminders(env).catch((error) => console.error('reminders failed', error)))
   },
 }

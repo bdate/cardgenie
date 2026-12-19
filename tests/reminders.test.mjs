@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { monthDaysDue, sendingIds } from '../worker/reminder-dates.js'
 import { buildReminderEmail, samplesForOccasion } from '../worker/reminder-email.js'
-import { activateReminderPlan, addReminder, collectDueReminders, createMemoryReminderDb, importReminders, saveReminderSettings, updateReminder } from '../worker/reminders.js'
+import { activateReminderPlan, addReminder, collectDueReminders, createMemoryReminderDb, importReminders, performReminderAction, saveReminderSettings, updateReminder } from '../worker/reminders.js'
 import { existsSync } from 'node:fs'
 
 test('February 29 is reminded on February 28 in a common year', () => {
@@ -101,6 +101,7 @@ test('a birthday reminder email shows six birthday cards and a clear invitation'
   assert.equal((due[0].html.match(/birthday-cards\/img\/[^"]+\.jpg/g) || []).length, 6)
   assert.match(due[0].html, /Make Mindy a personalized birthday card/)
   assert.match(due[0].html, /June 1\. Make Mindy a custom birthday card\. It only takes a minute\./)
+  assert.doesNotMatch(due[0].html, /Your plan includes credits to send it/)
   assert.doesNotMatch(due[0].html, /already filled in/)
   assert.match(due[0].html, /A few birthday card samples/)
   assert.match(due[0].html, /GreetingCardUniverse\.com/)
@@ -183,4 +184,22 @@ test('a cellphone reminder uses one chosen day, while email can use another', as
   assert.deepEqual(dayBefore.map((item) => item.channel), ['email'])
   const weekBefore = await collectDueReminders(db, new Date('2026-05-25T16:00:00Z'), options)
   assert.deepEqual(weekBefore.map((item) => item.channel), ['text'])
+  assert.match(weekBefore[0].text, /Your plan includes credits to send a card/)
+})
+
+test('a paid reminder email says the plan includes credits to send the card', async () => {
+  const db = createMemoryReminderDb()
+  await db.rememberUser({ id: 'user-8', email: 'pat@example.com', phone: '' })
+  await activateReminderPlan(db, 'user-8', 'pi_paid', 100)
+  await addReminder(db, 'user-8', { name: 'Mindy Gaemi', occasion: 'Birthday', month: 6, day: 1, year: 1967, email: 'mindy@example.com' })
+  const due = await collectDueReminders(db, new Date('2026-05-31T15:00:00Z'), {
+    cardUrl: (row) => `https://www.card-genie.com/?r=${row.id}&email=${encodeURIComponent(row.email || '')}`,
+    unsubscribeUrl: async () => '',
+  })
+  assert.equal(due.length, 1)
+  assert.match(due[0].html, /Your plan includes credits to send it/)
+  assert.match(due[0].text, /Your plan includes credits to send it/)
+  const opened = await performReminderAction(db, 'user-8', 'open', { id: (await db.listReminders('user-8'))[0].id })
+  assert.equal(opened.body.email, 'mindy@example.com')
+  assert.equal(opened.body.phone, '')
 })

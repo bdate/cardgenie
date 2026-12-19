@@ -1365,6 +1365,7 @@ type CheckoutResumeState = {
   showSenderCopyField: boolean
   senderCopyEmail: string
   smsConsentConfirmed: boolean
+  finishSendAfterPurchase?: boolean
   printOrderStep?: PrintOrderStep
   printShipTo?: MailingAddress
   printMailFrom?: MailingAddress
@@ -2369,7 +2370,12 @@ const findDisplayedCoverImage = (imageUrl?: string): HTMLImageElement | null => 
 
   for (const selector of selectors) {
     const image = document.querySelector<HTMLImageElement>(selector)
-    if (image?.complete && image.naturalWidth > 1 && canExportImageSource(image)) {
+    if (
+      image?.complete &&
+      image.naturalWidth > 1 &&
+      image.dataset.watermarked !== 'true' &&
+      canExportImageSource(image)
+    ) {
       return image
     }
   }
@@ -2382,6 +2388,7 @@ const findDisplayedCoverImage = (imageUrl?: string): HTMLImageElement | null => 
     (image) =>
       image.complete &&
       image.naturalWidth > 1 &&
+      image.dataset.watermarked !== 'true' &&
       (image.currentSrc === imageUrl || image.src === imageUrl),
   )
 
@@ -2469,6 +2476,67 @@ const loadImageElement = async (imageUrl: string) => {
   } catch {
     return loadImageFromSrc(imageUrl, false)
   }
+}
+
+const watermarkCoverPreview = async (imageUrl: string) => {
+  const image = await loadImageElement(imageUrl)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, image.naturalWidth)
+  canvas.height = Math.max(1, image.naturalHeight)
+  const context = canvas.getContext('2d')
+  if (!context) {
+    throw new Error('Unable to mark the cover preview.')
+  }
+
+  context.drawImage(image, 0, 0)
+  context.fillStyle = 'rgba(22, 39, 43, 0.08)'
+  context.fillRect(0, 0, canvas.width, canvas.height)
+
+  const scale = Math.max(1, canvas.width / 420)
+  const fontSize = Math.max(22, Math.round(26 * scale))
+  const tileWidth = Math.round(520 * scale)
+  const tileHeight = Math.round(190 * scale)
+  context.font = `700 ${fontSize}px Arial, sans-serif`
+  context.textAlign = 'center'
+  context.textBaseline = 'middle'
+  context.fillStyle = 'rgba(255, 255, 255, 0.34)'
+  context.strokeStyle = 'rgba(49, 95, 91, 0.34)'
+  context.lineWidth = Math.max(1.4, 1.4 * scale)
+  context.lineJoin = 'round'
+
+  for (let y = 0; y < canvas.height + tileHeight; y += tileHeight) {
+    for (let x = 0; x < canvas.width + tileWidth; x += tileWidth) {
+      for (const [offsetX, offsetY] of [
+        [140, 78],
+        [380, 78],
+      ] as const) {
+        context.save()
+        context.translate(x + offsetX * scale, y + offsetY * scale)
+        context.rotate((-28 * Math.PI) / 180)
+        context.strokeText('card-genie.com', 0, 0)
+        context.fillText('card-genie.com', 0, 0)
+        context.restore()
+      }
+    }
+  }
+
+  const marked = canvas.toDataURL('image/jpeg', 0.88)
+  if (!marked || marked === 'data:,') {
+    throw new Error('Unable to mark the cover preview.')
+  }
+  return marked
+}
+
+const ownerCardRequestHeaders = (cardId: string, token?: string) => {
+  const headers: Record<string, string> = {}
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+  const editKey = cardEditKeyFor(cardId)
+  if (editKey) {
+    headers['X-Card-Edit-Key'] = editKey
+  }
+  return headers
 }
 
 const loadCoverImageForPrint = async ({
@@ -3611,6 +3679,10 @@ function App() {
   const [showAnotherSend, setShowAnotherSend] = useState(false)
   const pendingSendAfterAuthRef = useRef(false)
   const pendingListSendAfterAuthRef = useRef(false)
+  const finishSendAfterPurchaseRef = useRef(false)
+  const focusedSendCardRef = useRef('')
+  const creditSpendConfirmedRef = useRef(false)
+  const [sendCreditOffer, setSendCreditOffer] = useState(false)
   const accountTokenRef = useRef('')
   const creditsRef = useRef(0)
   const deliveryFormRef = useRef<HTMLFormElement>(null)
@@ -3647,6 +3719,7 @@ function App() {
   const [hasSentCurrentCard, setHasSentCurrentCard] = useState(
     () => Boolean(initialFormDraft?.hasSentCurrentCard),
   )
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState('')
   const [hasPrintedCurrentCard, setHasPrintedCurrentCard] = useState(
     () => Boolean(initialFormDraft?.hasPrintedCurrentCard),
   )
@@ -4358,6 +4431,16 @@ function App() {
       observer?.disconnect()
     }
   }, [sendFormVisible])
+  useEffect(() => {
+    if (!sendFormVisible || !card || hasSentCurrentCard || isRecipientView) return
+    const cardKey = sharedCard?.id || card.imageUrl
+    if (!cardKey || focusedSendCardRef.current === cardKey) return
+    focusedSendCardRef.current = cardKey
+    window.setTimeout(() => {
+      document.querySelector('.delivery-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      document.querySelector<HTMLInputElement>('.delivery-recipient-field input')?.focus()
+    }, 350)
+  }, [sendFormVisible, card, hasSentCurrentCard, isRecipientView, sharedCard?.id])
   const showReviseButton = showSendActions
   const coverDetailChanges = card?.coverDetails
     ? coverDetailFields
@@ -4374,8 +4457,12 @@ function App() {
     ? `Rewrite the inside so it matches these updated details: ${insideDetailChanges.join(', ')}. Keep the current warmth and length, and change only what those updates require.`
     : ''
   const showCoverWatermark = !isRecipientView && Boolean(card) && !hasSentCurrentCard
+  const coverPreviewBaked = Boolean(showCoverWatermark && coverPreviewUrl)
+  const previewCoverSrc = coverPreviewBaked ? coverPreviewUrl : card?.imageUrl || ''
   const coverPreviewClass = (baseClass = '') =>
-    [baseClass, 'cover-preview', showCoverWatermark ? 'is-watermarked' : ''].filter(Boolean).join(' ')
+    [baseClass, 'cover-preview', showCoverWatermark && !coverPreviewBaked ? 'is-watermarked' : '']
+      .filter(Boolean)
+      .join(' ')
   const keepScreenAwake =
     isGenerating ||
     isRefiningImage ||
@@ -4385,6 +4472,31 @@ function App() {
       (isInterviewListening || isInterviewSpeaking || isInterviewing || interviewVoiceLoop))
 
   keepScreenAwakeRef.current = keepScreenAwake
+
+  useEffect(() => {
+    if (!showCoverWatermark || !card?.imageUrl) {
+      setCoverPreviewUrl('')
+      return
+    }
+
+    let cancelled = false
+    setCoverPreviewUrl('')
+    watermarkCoverPreview(card.imageUrl)
+      .then((marked) => {
+        if (!cancelled) {
+          setCoverPreviewUrl(marked)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCoverPreviewUrl('')
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [showCoverWatermark, card?.imageUrl])
 
   const acquireScreenStayAwake = async () => {
     if (document.visibilityState !== 'visible') {
@@ -4775,7 +4887,9 @@ function App() {
 
       if (draftCardId) {
         try {
-          const response = await fetch(apiUrl(`/api/cards/${encodeURIComponent(draftCardId)}`))
+          const response = await fetch(apiUrl(`/api/cards/${encodeURIComponent(draftCardId)}`), {
+            headers: ownerCardRequestHeaders(draftCardId, accountSession?.token),
+          })
           const data = await getApiJson(response, 'Unable to restore your card.')
           if (response.ok && data?.card?.imageUrl) {
             const shared = data as SharedCard
@@ -4921,6 +5035,7 @@ function App() {
         setShowSenderCopyField(Boolean(storedResume.showSenderCopyField))
         setSenderCopyEmail(storedResume.senderCopyEmail || '')
         setSmsConsentConfirmed(Boolean(storedResume.smsConsentConfirmed))
+        if (storedResume.finishSendAfterPurchase) finishSendAfterPurchaseRef.current = true
       }
       if (storedResume) {
         if (isPrintOrderStep(storedResume.printOrderStep)) {
@@ -4952,7 +5067,9 @@ function App() {
 
       if (resume.cardId) {
         try {
-          const response = await fetch(apiUrl(`/api/cards/${encodeURIComponent(resume.cardId)}`))
+          const response = await fetch(apiUrl(`/api/cards/${encodeURIComponent(resume.cardId)}`), {
+            headers: ownerCardRequestHeaders(resume.cardId, accountSession?.token),
+          })
           const data = await getApiJson(response, 'Unable to restore your card.')
           if (response.ok && data?.card?.imageUrl) {
             const shared = data as SharedCard
@@ -5120,6 +5237,11 @@ function App() {
               setCredits(accountCredits)
               window.localStorage.setItem(creditStorageKey, String(accountCredits))
               setCreditNotice('Thanks! Your credits are updated.')
+              if (finishSendAfterPurchaseRef.current && accountCredits >= sendCreditCostSingle) {
+                finishSendAfterPurchaseRef.current = false
+                setSendCreditOffer(false)
+                window.setTimeout(() => deliveryFormRef.current?.requestSubmit(), 400)
+              }
               return
             }
           }
@@ -7085,9 +7207,13 @@ function App() {
     const params = new URLSearchParams(window.location.search)
     const occasionParam = params.get('occasion')?.trim().slice(0, 60)
     const toParam = params.get('to')?.trim().slice(0, 80)
-    if (!occasionParam && !toParam) return
+    const emailParam = params.get('email')?.trim().slice(0, 120)
+    const phoneParam = params.get('phone')?.trim().slice(0, 30)
+    if (!occasionParam && !toParam && !emailParam && !phoneParam) return
     if (occasionParam) params.delete('occasion')
     if (toParam) params.delete('to')
+    if (emailParam) params.delete('email')
+    if (phoneParam) params.delete('phone')
     const nextQuery = params.toString()
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`)
     setDetails((current) => ({
@@ -7096,6 +7222,13 @@ function App() {
       ...(occasionParam ? { occasion: occasionParam } : {}),
     }))
     if (occasionParam) applyInvitationDefaults(occasionParam)
+    if (emailParam) {
+      setDeliveryMethod('email')
+      setDeliveryDestinations((current) => (current.some((entry) => entry.trim()) ? current : [emailParam]))
+    } else if (phoneParam) {
+      setDeliveryMethod('text')
+      setDeliveryDestinations((current) => (current.some((entry) => entry.trim()) ? current : [phoneParam]))
+    }
   }, [])
 
   // Welcome page C collects From / To / Occasion; it hands them over in storage, not the URL.
@@ -7141,6 +7274,15 @@ function App() {
           recipientName: cardFirstName(reminder.name) || current.recipientName,
           occasion: reminder.occasion || current.occasion,
         }))
+        const reminderEmail = String(reminder.email || '').trim()
+        const reminderPhone = String(reminder.phone || '').trim()
+        if (reminderEmail) {
+          setDeliveryMethod('email')
+          setDeliveryDestinations((current) => (current.some((entry) => entry.trim()) ? current : [reminderEmail]))
+        } else if (reminderPhone) {
+          setDeliveryMethod('text')
+          setDeliveryDestinations((current) => (current.some((entry) => entry.trim()) ? current : [reminderPhone]))
+        }
       })
       .catch(() => {})
   }, [accountSession?.token, isRecipientView])
@@ -9107,6 +9249,7 @@ function App() {
           showSenderCopyField,
           senderCopyEmail,
           smsConsentConfirmed,
+          finishSendAfterPurchase: finishSendAfterPurchaseRef.current,
           printOrderStep,
           printShipTo,
           printMailFrom,
@@ -9136,6 +9279,7 @@ function App() {
       })
       const data = await getApiJson(response, 'Unable to start checkout.')
       if (!response.ok || !data.url) {
+        finishSendAfterPurchaseRef.current = false
         setCreditNotice(String(data.error || 'Unable to start checkout.'))
         setIsOpeningCheckout(false)
         clearActionFeedback()
@@ -9145,6 +9289,7 @@ function App() {
       markConversionCheckPending()
       window.location.assign(String(data.url))
     } catch (caughtError) {
+      finishSendAfterPurchaseRef.current = false
       setCreditNotice(caughtError instanceof Error ? caughtError.message : 'Unable to start checkout.')
       setIsOpeningCheckout(false)
       clearActionFeedback()
@@ -10649,10 +10794,33 @@ function App() {
     setCreditNotice(formatted)
     if (where === 'send') {
       setDeliveryNotice(formatted)
-      openCreditPurchase()
+      setSendCreditOffer(true)
     } else {
       setRefinementNotice(formatted)
     }
+  }
+
+  const sendCreditOfferCopy = (cost: number) => {
+    const have = Math.max(0, creditsRef.current)
+    const left = have + creditPacks[0].credits - cost
+    return {
+      need: `Sending this card uses ${cost} credits. You have ${have} ${have === 1 ? 'credit' : 'credits'}.`,
+      pack: `10 credits for $5. After this send you will have ${left} left.`,
+    }
+  }
+
+  const confirmCreditKeepsSend = (cost: number, setNotice: (message: string) => void) => {
+    if (!card || hasSentCurrentCard || creditsRef.current - cost >= sendCreditCostSingle) return true
+    if (creditSpendConfirmedRef.current) {
+      creditSpendConfirmedRef.current = false
+      return true
+    }
+    creditSpendConfirmedRef.current = true
+    const left = Math.max(0, creditsRef.current - cost)
+    setNotice(
+      `This uses ${cost} credit. Sending this card uses 3, and you would have ${left} left. Tap again to use the credit.`,
+    )
+    return false
   }
 
   const renderCreditNeedNotice = (message: string) => (
@@ -10880,6 +11048,10 @@ function App() {
       return
     }
 
+    if (!confirmCreditKeepsSend(coverRevisionCost, setRefinementNotice)) {
+      return
+    }
+
     setIsRefiningImage(true)
     showActionFeedback(
       coverRefinementMode === 'revise' ? 'Updating cover…' : 'Creating a new cover…',
@@ -11000,6 +11172,10 @@ function App() {
       promptNeedCredits(
         `You need ${aiCopyCost} credit for an AI rewrite. You currently have ${credits}. Editing the message yourself is free.`,
       )
+      return
+    }
+
+    if (!confirmCreditKeepsSend(aiCopyCost, setRefinementNotice)) {
       return
     }
 
@@ -12126,12 +12302,8 @@ function App() {
     const sendCost = getSendCreditCost(validatedDestinations.length)
 
     if (creditsRef.current < sendCost) {
-      promptNeedCredits(
-        `You need ${sendCost} credits to send to ${validatedDestinations.length} recipient${
-          validatedDestinations.length === 1 ? '' : 's'
-        }. You currently have ${credits}. Buy more credits to keep going.`,
-        'send',
-      )
+      const offer = sendCreditOfferCopy(sendCost)
+      promptNeedCredits(`${offer.need} ${offer.pack}`, 'send')
       return
     }
 
@@ -16216,7 +16388,11 @@ function App() {
                       <>
                         <div className="card-sleeve">
                           <div className={coverPreviewClass('sleeve-card')}>
-                            <img src={card.imageUrl} alt={`Front of card for ${recipientLabel}`} />
+                            <img
+                              src={previewCoverSrc}
+                              alt={`Front of card for ${recipientLabel}`}
+                              data-watermarked={coverPreviewBaked ? 'true' : undefined}
+                            />
                             <CoverBrandMark />
                           </div>
                         </div>
@@ -16250,7 +16426,7 @@ function App() {
                           key={coverVideoSrc}
                           ref={coverVideoRef}
                           src={coverVideoSrc}
-                          poster={card.imageUrl}
+                          poster={previewCoverSrc}
                           aria-label={`Front of card for ${recipientLabel}`}
                           autoPlay
                           muted
@@ -16278,7 +16454,11 @@ function App() {
                         ) : null}
                       </>
                     ) : (
-                      <img src={card.imageUrl} alt={`Front of card for ${recipientLabel}`} />
+                      <img
+                        src={previewCoverSrc}
+                        alt={`Front of card for ${recipientLabel}`}
+                        data-watermarked={coverPreviewBaked ? 'true' : undefined}
+                      />
                     )}
                     <CoverBrandMark />
                   </div>
@@ -16299,7 +16479,11 @@ function App() {
                       <div className="card-signature">{cardSignatureLabel}</div>
                     </div>
                     <div className={coverPreviewClass('card-opening-cover')}>
-                      <img src={card.imageUrl} alt={`Opening card cover for ${recipientLabel}`} />
+                      <img
+                        src={previewCoverSrc}
+                        alt={`Opening card cover for ${recipientLabel}`}
+                        data-watermarked={coverPreviewBaked ? 'true' : undefined}
+                      />
                       <CoverBrandMark />
                     </div>
                   </div>
@@ -16714,7 +16898,11 @@ function App() {
                 <>
                 {showAnotherSend && renderAfterSendToggle()}
                 <div>
-                  <span className="delivery-kicker">{compactFirstSend ? SEND_PANEL_COPY.kicker : SEND_PANEL_COPY.readyKicker}</span>
+                  <span className="delivery-kicker">{
+                    details.recipientName.trim()
+                      ? `Send this card to ${details.recipientName.trim()}`
+                      : compactFirstSend ? SEND_PANEL_COPY.kicker : SEND_PANEL_COPY.readyKicker
+                  }</span>
                 </div>
                 <div className="mode-toggle delivery-methods choice-radios" role="radiogroup" aria-label="Delivery method">
                   {DELIVERY_METHODS.map((method) => {
@@ -17365,7 +17553,7 @@ function App() {
                     aria-busy={isDelivering}
                   >
                     {!accountSession && !hasSentCurrentCard
-                      ? 'Send this card for free!'
+                      ? 'Send this card'
                       : sentButtonLabel?.key === 'deliver'
                       ? sentButtonLabel.label
                       : isDelivering
@@ -17456,7 +17644,30 @@ function App() {
                     )}
                   </div>
                 )}
-                {deliveryNotice &&
+                {accountSession && !hasSentCurrentCard && credits < currentSendCreditCost && !sendCreditOffer && (
+                  <p className="field-help send-credit-hint">
+                    You have {credits} {credits === 1 ? 'credit' : 'credits'}. Sending uses {currentSendCreditCost}.
+                  </p>
+                )}
+                {sendCreditOffer && (
+                  <div className="delivery-notice send-credit-offer">
+                    <span>{sendCreditOfferCopy(currentSendCreditCost).need}</span>
+                    <span className="send-credit-offer-pack">{sendCreditOfferCopy(currentSendCreditCost).pack}</span>
+                    <button
+                      className="secondary-button"
+                      type="button"
+                      disabled={isOpeningCheckout}
+                      aria-busy={isOpeningCheckout}
+                      onClick={() => {
+                        finishSendAfterPurchaseRef.current = true
+                        void buyCreditPack(creditPacks[0])
+                      }}
+                    >
+                      {isOpeningCheckout ? 'Opening secure checkout...' : 'Add 10 credits for $5'}
+                    </button>
+                  </div>
+                )}
+                {deliveryNotice && !sendCreditOffer &&
                   (/need .+ credits?/i.test(deliveryNotice)
                     ? renderCreditNeedNotice(deliveryNotice)
                     : (
@@ -17723,7 +17934,7 @@ function App() {
                       onClick={() => setEditorTab('front')}
                     >
                       <span className={coverPreviewClass('editor-cover-thumb')}>
-                        <img src={card.imageUrl} alt="" />
+                        <img src={previewCoverSrc} alt="" data-watermarked={coverPreviewBaked ? 'true' : undefined} />
                         <CoverBrandMark />
                       </span>
                       <span>Cover</span>
@@ -17744,11 +17955,15 @@ function App() {
                         <>
                           <div className="image-zoom">
                             <div className={coverPreviewClass('card-cover-frame editor-cover-frame')}>
-                              <img src={card.imageUrl} alt={`Cover preview for ${recipientLabel}`} />
+                              <img
+                                src={previewCoverSrc}
+                                alt={`Cover preview for ${recipientLabel}`}
+                                data-watermarked={coverPreviewBaked ? 'true' : undefined}
+                              />
                               <CoverBrandMark />
                             </div>
                             <div className={coverPreviewClass('image-zoom-popover')} aria-hidden="true">
-                              <img src={card.imageUrl} alt="" />
+                              <img src={previewCoverSrc} alt="" data-watermarked={coverPreviewBaked ? 'true' : undefined} />
                               <CoverBrandMark />
                             </div>
                           </div>

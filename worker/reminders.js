@@ -597,7 +597,7 @@ export const collectDueReminders = async (db, now, { cardUrl, unsubscribeUrl, as
         const to = owned.settings.notifyEmail || contacts.get(row.userId)?.email || ''
         if (!to) continue
         const stop = unsubscribeUrl ? await unsubscribeUrl(row.userId) : ''
-        const mail = buildReminderEmail({ reminder: row, offset: match.offset, eventYear: match.eventYear, link, stop, assetBase })
+        const mail = buildReminderEmail({ reminder: row, offset: match.offset, eventYear: match.eventYear, link, stop, assetBase, planCredits: active })
         due.push({
           claimId,
           userId: row.userId,
@@ -617,7 +617,7 @@ export const collectDueReminders = async (db, now, { cardUrl, unsubscribeUrl, as
           reminderId: row.id,
           channel: 'text',
           to,
-          text: `${phrase.charAt(0).toUpperCase() + phrase.slice(1)}. Make a card: ${link}`,
+          text: `${phrase.charAt(0).toUpperCase() + phrase.slice(1)}.${active ? ' Your plan includes credits to send a card.' : ''} Make a card: ${link}`,
         })
       }
     }
@@ -641,7 +641,7 @@ export const performReminderAction = async (db, userId, action, body = {}) => {
     const state = await getReminderState(db, userId)
     const row = state.reminders.find((reminder) => reminder.id === String(body.id || ''))
     if (!row) return { status: 404, body: { error: 'That date is not on your account.' } }
-    return { status: 200, body: { name: row.name, occasion: row.occasion, email: row.email } }
+    return { status: 200, body: { name: row.name, occasion: row.occasion, email: row.email, phone: row.phone } }
   }
   const result =
     action === 'settings' ? await saveReminderSettings(db, userId, body)

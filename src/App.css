@@ -5604,9 +5604,28 @@ select.is-placeholder option {
   background: rgba(255, 241, 239, 0.92);
 }
 
+.send-credit-hint {
+  margin: 8px 0 0;
+}
+
 .delivery-notice.credit-need-notice > span {
   color: #b42318;
   white-space: pre-line;
+}
+
+.delivery-notice.send-credit-offer {
+  color: #2d4b48;
+  border-color: rgba(45, 75, 72, 0.18);
+  background: #f7f4ef;
+}
+
+.delivery-notice.send-credit-offer > span {
+  color: #2d4b48;
+}
+
+.send-credit-offer-pack {
+  display: block;
+  margin-top: 4px;
 }
 
 .delivery-notice .text-action-link {
