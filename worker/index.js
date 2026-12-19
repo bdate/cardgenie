@@ -56,6 +56,7 @@ import {
   hideAccountCards,
   userCanAccessCard,
   recordStripeCreditPurchase,
+  findPaymentByStripeCheckoutId,
   recordSuccessfulDelivery,
   recordDeliveryOpen,
   createDeliveryOpenToken,
@@ -946,7 +947,7 @@ const getCorsHeaders = (request, env) => {
   const origin = request.headers.get('Origin')
   const headers = {
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Card-Edit-Key',
   }
 
   if (origin && getAllowedOrigins(env).includes(origin)) {
@@ -4456,7 +4457,9 @@ const handleCreateCheckoutSession = async (request, env) => {
       : ''
   // Greeting Card Universe card pages buy credits without leaving for Card Genie.
   const gcuReturnPath = /^\/gcu\/\d{1,12}(?:\/go)?$/.test(String(body.returnPath || '')) ? String(body.returnPath) : ''
-  const successUrl = gcuReturnPath ? `${appUrl}${gcuReturnPath}?billing=success` : `${appUrl}/?billing=success${resumeQuery}`
+  const successUrl = gcuReturnPath
+    ? `${appUrl}${gcuReturnPath}?billing=success&session_id={CHECKOUT_SESSION_ID}`
+    : `${appUrl}/?billing=success&session_id={CHECKOUT_SESSION_ID}${resumeQuery}`
   const cancelUrl = gcuReturnPath ? `${appUrl}${gcuReturnPath}?billing=cancel` : `${appUrl}/?billing=cancel${resumeQuery}`
 
   const gcuLogoUrl = `${getPublicAppUrl(request, env)}/gcu-stripe-logo.png`
@@ -4623,6 +4626,173 @@ const grantCreditsFromCheckoutSession = async (env, checkoutSession) => {
   }
 
   return { ok: true, ...result }
+}
+
+const checkoutSessionIdPattern = /^cs_[A-Za-z0-9_]+$/
+
+const recentPaidPaymentForUser = async (env, userId) => {
+  if (!env.ACCOUNT_DB || !userId) {
+    return null
+  }
+
+  const since = new Date(Date.now() - 45 * 60 * 1000).toISOString()
+  try {
+    return await env.ACCOUNT_DB.prepare(
+      `SELECT id, user_id, credits_purchased, paid_at, stripe_checkout_id, status
+       FROM payments
+       WHERE user_id = ? AND status = 'paid' AND paid_at >= ?
+       ORDER BY paid_at DESC
+       LIMIT 1`,
+    )
+      .bind(userId, since)
+      .first()
+  } catch (error) {
+    console.error('Unable to look up the latest payment.', error)
+    return null
+  }
+}
+
+const sentDestinationsForCard = async (env, cardId) => {
+  if (!env.ACCOUNT_DB || !cardId) {
+    return []
+  }
+
+  try {
+    const result = await env.ACCOUNT_DB.prepare(
+      `SELECT destination, method
+       FROM deliveries
+       WHERE card_id = ? AND status = 'sent' AND COALESCE(is_sender_copy, 0) = 0
+       ORDER BY created_at ASC`,
+    )
+      .bind(cardId)
+      .all()
+    return (result?.results || [])
+      .map((row) => ({
+        destination: String(row.destination || '').trim(),
+        method: String(row.method || '').trim(),
+      }))
+      .filter((row) => row.destination)
+  } catch (error) {
+    console.error('Unable to check whether the card was sent.', error)
+    return []
+  }
+}
+
+const handleBillingReturnCheck = async (request, env) => {
+  const session = await getAccountSession(env, readAccountToken(request))
+  if (!session) {
+    return jsonResponse(request, env, { error: 'Confirm your mobile number to check this payment.' }, 401)
+  }
+
+  const url = new URL(request.url)
+  const sessionId = String(url.searchParams.get('session_id') || '').trim()
+  const cardId = String(url.searchParams.get('cardId') || '').trim()
+
+  let paymentStatus = 'pending'
+  let paymentKind = 'credits'
+  let creditsAdded = 0
+  let checkoutId = ''
+
+  if (sessionId) {
+    if (!checkoutSessionIdPattern.test(sessionId)) {
+      return jsonResponse(request, env, { error: 'That payment session is not valid.' }, 400)
+    }
+
+    const stripe = getStripe(env)
+    if (stripe) {
+      try {
+        const checkoutSession = await stripe.checkout.sessions.retrieve(sessionId)
+        const ownerId = String(checkoutSession?.metadata?.userId || checkoutSession?.client_reference_id || '').trim()
+        if (ownerId && ownerId !== session.userId) {
+          return jsonResponse(request, env, { error: 'That payment belongs to another account.' }, 403)
+        }
+
+        checkoutId = String(checkoutSession.id || sessionId)
+        paymentKind = checkoutSession?.metadata?.kind === 'reminder_plan' ? 'reminder_plan' : 'credits'
+        const paid =
+          checkoutSession.payment_status === 'paid' || checkoutSession.payment_status === 'no_payment_required'
+        if (paid) {
+          if (paymentKind === 'reminder_plan') {
+            await grantReminderPlan(env, checkoutSession)
+            await recordReminderPlanPurchase(env, checkoutSession)
+          } else if (checkoutSession?.metadata?.kind !== 'recipient_print') {
+            await grantCreditsFromCheckoutSession(env, checkoutSession)
+          }
+          paymentStatus = 'paid'
+          creditsAdded = Math.max(0, Number(checkoutSession?.metadata?.credits) || 0)
+        } else if (checkoutSession.status === 'expired') {
+          paymentStatus = 'unpaid'
+        }
+      } catch (error) {
+        console.error('Unable to confirm checkout session.', error)
+      }
+    }
+
+    if (paymentStatus !== 'paid') {
+      try {
+        const existing = await findPaymentByStripeCheckoutId(env, sessionId)
+        if (existing && existing.user_id === session.userId && existing.status === 'paid') {
+          paymentStatus = 'paid'
+          creditsAdded = Math.max(creditsAdded, Number(existing.credits_purchased) || 0)
+          checkoutId = sessionId
+        }
+      } catch (error) {
+        console.error('Unable to look up the checkout payment.', error)
+      }
+    }
+  } else {
+    const recent = await recentPaidPaymentForUser(env, session.userId)
+    if (recent) {
+      paymentStatus = 'paid'
+      creditsAdded = Math.max(0, Number(recent.credits_purchased) || 0)
+      checkoutId = String(recent.stripe_checkout_id || '')
+    }
+  }
+
+  await ensureAccountUser(env, { userId: session.userId, phoneE164: session.phoneE164 })
+  const account = await getAccountForSession(env, session.userId)
+  let planActive = false
+  try {
+    planActive = Boolean(await accountPlanUntil(env.ACCOUNT_DB, session.userId))
+  } catch (error) {
+    console.error('Unable to check the reminder plan after payment.', error)
+  }
+
+  let card = null
+  if (isCardId(cardId)) {
+    const record = await getCardRecord(env, cardId)
+    let owns = false
+    try {
+      owns = await userCanAccessCard(env, {
+        userId: session.userId,
+        phoneE164: session.phoneE164,
+        cardId,
+      })
+    } catch (error) {
+      console.error('Unable to check card ownership after payment.', error)
+    }
+    const destinations = await sentDestinationsForCard(env, cardId)
+    const sent = destinations.length > 0 || (await cardHasRecipientSend(env, cardId))
+    card = {
+      id: cardId,
+      available: Boolean(record) && (owns || !sent),
+      sent,
+      destinations: destinations.map((row) => row.destination),
+    }
+  }
+
+  return jsonResponse(request, env, {
+    ok: true,
+    payment: {
+      status: paymentStatus,
+      kind: paymentKind,
+      creditsAdded,
+      checkoutId,
+    },
+    creditBalance: account?.creditBalance ?? null,
+    planActive,
+    card,
+  })
 }
 
 const handleListAdConversions = async (request, env) => {
@@ -4988,7 +5158,7 @@ const handleReminderCheckout = async (request, env) => {
           },
         },
       }],
-      success_url: `${appUrl}/reminders/?reminders=paid`,
+      success_url: `${appUrl}/reminders/?reminders=paid&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${appUrl}/reminders/?reminders=cancel`,
       client_reference_id: session.userId,
       metadata: {
@@ -10744,6 +10914,10 @@ const handleRequest = async (request, env, ctx) => {
 
   if (request.method === 'POST' && url.pathname === '/api/billing/webhook') {
     return handleStripeWebhook(request, env)
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/billing/return-check') {
+    return handleBillingReturnCheck(request, env)
   }
 
   if (request.method === 'GET' && url.pathname === '/api/billing/conversions') {

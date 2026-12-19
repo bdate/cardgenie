@@ -2705,11 +2705,16 @@ function clearSendDraft() {
   draftDelete(String(PID));
 }
 window.addEventListener("pagehide", () => { persistSendDraft(); });
+const BILLING_SESSION = (() => {
+  const params = new URLSearchParams(location.search);
+  return String(params.get("session_id") || "").trim();
+})();
 const BILLING = (() => {
   const params = new URLSearchParams(location.search);
   const value = params.get("billing");
   if (!value) return "";
   params.delete("billing");
+  params.delete("session_id");
   const rest = params.toString();
   history.replaceState(history.state, "", `${location.pathname}${rest ? `?${rest}` : ""}${location.hash}`);
   return value === "success" ? "success" : "cancel";
@@ -2954,14 +2959,31 @@ function showSendForm() {
   const afterCheckout = async (draft) => {
     if (BILLING !== "success") { await refreshAccount(); return notice("Checkout canceled. You weren’t charged."); }
     if (!form.session) return;
-    notice("Payment received. Adding your credits…", true);
+    notice("Checking that your payment went through…", true);
     const before = draft?.paidBefore ?? 0;
+    const expectedTo = String(draft?.to || draft?.dest || "").trim();
     for (let i = 0; i < 12; i += 1) {
-      await refreshAccount();
-      if ((form.credits ?? 0) > before) return notice("Your credits were added. Tap Send card when you’re ready.", true);
+      try {
+        const query = BILLING_SESSION ? `?session_id=${encodeURIComponent(BILLING_SESSION)}` : "";
+        const checkRes = await fetch(`${API_ORIGIN}/api/billing/return-check${query}`, {
+          headers: { Authorization: `Bearer ${form.session.token}` },
+        });
+        const check = await checkRes.json().catch(() => ({}));
+        await refreshAccount();
+        const creditsReady = (form.credits ?? 0) > before || check?.payment?.status === "paid";
+        const draftReady = !expectedTo || String($("#sendTo")?.value || "").trim() === expectedTo || Boolean(draft);
+        if (check?.payment?.status === "paid" && creditsReady && draftReady) {
+          return notice("Payment received. Your credits were added. Tap Send card when you’re ready.", true);
+        }
+        if (check?.payment?.status === "paid" && !draftReady) {
+          return notice("Payment received. Your credits were added, but the card details did not come back. Fill them in, then tap Send card.", true);
+        }
+      } catch {}
       await new Promise((r) => setTimeout(r, 1500));
     }
-    notice("Payment received. Your credits can take a minute to show up — refresh this page if they don’t.", true);
+    await refreshAccount();
+    if ((form.credits ?? 0) > before) return notice("Your credits were added. Tap Send card when you’re ready.", true);
+    notice("We could not confirm the payment yet. Refresh this page in a minute.", true);
   };
   const refreshAccount = async () => {
     if (!form.session) return renderAccount();

@@ -140,10 +140,55 @@ export default function RemindersPanel({
   useEffect(() => {
     let gone = false
     const params = new URLSearchParams(window.location.search)
-    if (params.get('reminders') === 'paid') {
-      setNotice('paid')
+    const paidReturn = params.get('reminders') === 'paid'
+    const sessionId = String(params.get('session_id') || '').trim()
+    if (paidReturn) {
+      setNotice('checking')
     }
     if (params.get('reminders') === 'cancel') setNotice('Checkout was canceled. Your dates are unchanged.')
+
+    const clearPaidReturnParams = () => {
+      const live = new URLSearchParams(window.location.search)
+      if (!live.has('reminders') && !live.has('session_id')) {
+        return
+      }
+      live.delete('reminders')
+      live.delete('session_id')
+      const nextQuery = live.toString()
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`)
+    }
+
+    const confirmPaidReturn = async () => {
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        try {
+          const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
+          const response = await fetch(apiUrl(`/api/billing/return-check${query}`), {
+            headers: { Authorization: `Bearer ${token}` },
+          })
+          const check = await response.json().catch(() => ({}))
+          const body = await load()
+          if (gone) return
+          if (check?.payment?.status === 'paid' && (check.planActive || body.planActive)) {
+            setNotice('paid')
+            clearPaidReturnParams()
+            return
+          }
+        } catch {
+          // Keep checking while the plan payment may still be settling.
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 1200))
+      }
+      if (gone) return
+      try {
+        const body = await load()
+        if (gone) return
+        setNotice(body.planActive ? 'paid' : 'paid-missing')
+      } catch {
+        if (!gone) setNotice('paid-missing')
+      }
+      if (!gone) clearPaidReturnParams()
+    }
+
     load()
       .then((body) => {
         if (gone) return
@@ -153,6 +198,7 @@ export default function RemindersPanel({
             setImportItems(withChecks(body, sortReminders(saved)))
           }
         } catch { /* A new file can still be chosen. */ }
+        if (paidReturn) void confirmPaidReturn()
       })
       .catch((caught) => { if (!gone) setError(caught instanceof Error ? caught.message : 'Unable to load reminders.') })
     return () => { gone = true }
@@ -306,10 +352,17 @@ export default function RemindersPanel({
         <span className="reminders-plan-line">Email for 25 dates is free.{' '}<span className="reminders-plan-rest">Upgrade for cellphone reminders.</span></span>
       </p>
     {error && <p className="field-notice" role="alert">{error}</p>}
-    {notice === 'paid' ? (
+    {notice === 'checking' ? (
+      <p className="reminders-notice" role="status">Checking that your payment went through…</p>
+    ) : notice === 'paid' ? (
       <p className="reminders-notice" role="status">
         Payment received.
         <span className="reminders-plan-line">Your yearly plan includes 5 credits. That sends one card.</span>
+      </p>
+    ) : notice === 'paid-missing' ? (
+      <p className="reminders-notice" role="status">
+        We could not confirm the yearly plan yet.
+        <span className="reminders-plan-line">Refresh this page in a minute. Your dates stay saved.</span>
       </p>
     ) : notice ? <p className="reminders-notice" role="status">{notice}</p> : null}
     {!state ? <p>Loading your dates…</p> : <>

@@ -2539,6 +2539,41 @@ const ownerCardRequestHeaders = (cardId: string, token?: string) => {
   return headers
 }
 
+const fetchCardForOwner = async (cardId: string, token?: string) => {
+  const readCard = async (headers: Record<string, string>) => {
+    const response = await fetch(apiUrl(`/api/cards/${encodeURIComponent(cardId)}`), { headers })
+    const data = await getApiJson(response, 'Unable to restore your card.')
+    if (response.ok && data?.card?.imageUrl) {
+      return data as SharedCard
+    }
+    return null
+  }
+
+  const ownerHeaders = ownerCardRequestHeaders(cardId, token)
+  try {
+    const owned = await readCard(ownerHeaders)
+    if (owned) {
+      return owned
+    }
+  } catch {
+    // A blocked owner key should not hide the card. The public card can still reload.
+  }
+
+  if (!ownerHeaders['X-Card-Edit-Key']) {
+    return null
+  }
+
+  try {
+    const fallbackHeaders: Record<string, string> = {}
+    if (token) {
+      fallbackHeaders.Authorization = `Bearer ${token}`
+    }
+    return await readCard(fallbackHeaders)
+  } catch {
+    return null
+  }
+}
+
 const loadCoverImageForPrint = async ({
   imageUrl,
   cardId,
@@ -3680,6 +3715,13 @@ function App() {
   const pendingSendAfterAuthRef = useRef(false)
   const pendingListSendAfterAuthRef = useRef(false)
   const finishSendAfterPurchaseRef = useRef(false)
+  const pendingFinishSendAfterPurchaseRef = useRef(false)
+  const checkoutRestoreSettledRef = useRef(true)
+  const cardOnScreenRef = useRef(false)
+  const sharedCardIdRef = useRef('')
+  const hasSentCurrentCardRef = useRef(false)
+  const isDeliveringRef = useRef(false)
+  const deliveryDestinationsRef = useRef<string[]>([''])
   const focusedSendCardRef = useRef('')
   const creditSpendConfirmedRef = useRef(false)
   const [sendCreditOffer, setSendCreditOffer] = useState(false)
@@ -4387,6 +4429,11 @@ function App() {
   const sendFormVisible = showSendActions && Boolean(card) && !isRecipientView
   accountTokenRef.current = accountSession?.token || ''
   creditsRef.current = credits
+  cardOnScreenRef.current = Boolean(card)
+  sharedCardIdRef.current = sharedCard?.id || ''
+  hasSentCurrentCardRef.current = hasSentCurrentCard
+  isDeliveringRef.current = isDelivering
+  deliveryDestinationsRef.current = deliveryDestinations
   const firstSendLayout = Boolean(card) && !hasSentCurrentCard && !isRecipientView
   const compactFirstSend = firstSendLayout && !showMoreSendOptions
   const afterSendChoice =
@@ -4887,12 +4934,9 @@ function App() {
 
       if (draftCardId) {
         try {
-          const response = await fetch(apiUrl(`/api/cards/${encodeURIComponent(draftCardId)}`), {
-            headers: ownerCardRequestHeaders(draftCardId, accountSession?.token),
-          })
-          const data = await getApiJson(response, 'Unable to restore your card.')
-          if (response.ok && data?.card?.imageUrl) {
-            const shared = data as SharedCard
+          const data = await fetchCardForOwner(draftCardId, accountSession?.token)
+          if (data?.card?.imageUrl) {
+            const shared = data
             restoredShared = isLocalApiDev
               ? { ...shared, shareUrl: localShareUrl(shared.id) }
               : shared
@@ -5012,6 +5056,7 @@ function App() {
     }
 
     let cancelled = false
+    checkoutRestoreSettledRef.current = false
 
     const restoreAfterCheckout = async () => {
       const hasStoredDetails = Boolean(
@@ -5067,12 +5112,9 @@ function App() {
 
       if (resume.cardId) {
         try {
-          const response = await fetch(apiUrl(`/api/cards/${encodeURIComponent(resume.cardId)}`), {
-            headers: ownerCardRequestHeaders(resume.cardId, accountSession?.token),
-          })
-          const data = await getApiJson(response, 'Unable to restore your card.')
-          if (response.ok && data?.card?.imageUrl) {
-            const shared = data as SharedCard
+          const data = await fetchCardForOwner(resume.cardId, accountSession?.token)
+          if (data?.card?.imageUrl) {
+            const shared = data
             restoredShared = isLocalApiDev
               ? { ...shared, shareUrl: localShareUrl(shared.id) }
               : shared
@@ -5116,8 +5158,11 @@ function App() {
 
       if (!restoredCard?.imageUrl) {
         if (hasStoredDetails) {
-          clearCheckoutResume()
-          clearCheckoutResumeQueryParam()
+          const billingReturn = new URLSearchParams(window.location.search).get('billing') === 'success'
+          if (!billingReturn) {
+            clearCheckoutResume()
+            clearCheckoutResumeQueryParam()
+          }
           setDeliveryNotice(
             'Welcome back — your recipients were restored, but we could not reload the card cover. Open the card link from your account or generate again.',
           )
@@ -5162,7 +5207,11 @@ function App() {
       }, 250)
     }
 
-    void restoreAfterCheckout()
+    void restoreAfterCheckout().finally(() => {
+      if (!cancelled) {
+        checkoutRestoreSettledRef.current = true
+      }
+    })
 
     return () => {
       cancelled = true
@@ -5186,9 +5235,23 @@ function App() {
       return
     }
 
+    const sessionId = String(params.get('session_id') || '').trim()
+    const storedResume = readCheckoutResume()
+    const resumeCardId =
+      (isCheckoutResumeCardId(params.get('resume')) && String(params.get('resume') || '').trim()) ||
+      (isCheckoutResumeCardId(storedResume?.cardId) && storedResume?.cardId) ||
+      ''
+    const expectedDestinations = Array.isArray(storedResume?.deliveryDestinations)
+      ? storedResume.deliveryDestinations.map((entry) => String(entry || '').trim()).filter(Boolean)
+      : []
+    const finishSend = Boolean(storedResume?.finishSendAfterPurchase || finishSendAfterPurchaseRef.current)
+    const printOrder = Boolean(storedResume?.printOrderStep && storedResume.printOrderStep !== 'closed')
+
     const clearBillingParam = () => {
-      params.delete('billing')
-      const nextQuery = params.toString()
+      const live = new URLSearchParams(window.location.search)
+      live.delete('billing')
+      live.delete('session_id')
+      const nextQuery = live.toString()
       const nextUrl = `${window.location.pathname}${nextQuery ? `?${nextQuery}` : ''}${window.location.hash}`
       window.history.replaceState(window.history.state, '', nextUrl)
     }
@@ -5206,18 +5269,66 @@ function App() {
       return
     }
 
-    setCreditNotice('Payment received. Updating your credits…')
+    const returnKey = `cardGenieBillingReturn:${sessionId || 'latest'}:${resumeCardId || 'none'}`
+    try {
+      if (window.sessionStorage.getItem(returnKey) === '1') {
+        clearBillingParam()
+        return
+      }
+      window.sessionStorage.setItem(returnKey, '1')
+    } catch {
+      // Continue with the check if session storage is unavailable.
+    }
+
+    setCreditNotice('Checking that your payment went through…')
     setShowCreditMenu(false)
     clearBillingParam()
 
-    const refreshAfterPurchase = async () => {
+    const readAccountToken = () => {
       const raw = window.localStorage.getItem(accountSessionStorageKey)
-      let token = ''
       try {
-        token = raw ? String(JSON.parse(raw)?.token || '') : ''
+        return raw ? String(JSON.parse(raw)?.token || '') : ''
       } catch {
-        token = ''
+        return ''
       }
+    }
+
+    const checkPaymentReturn = async (token: string, cardId: string) => {
+      const query = new URLSearchParams()
+      if (sessionId) {
+        query.set('session_id', sessionId)
+      }
+      if (cardId) {
+        query.set('cardId', cardId)
+      }
+      const response = await fetch(apiUrl(`/api/billing/return-check?${query.toString()}`), {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const data = await getApiJson(response, 'Unable to check this payment.')
+      if (!response.ok) {
+        throw new Error(String(data.error || 'Unable to check this payment.'))
+      }
+      return data
+    }
+
+    const bringCheckoutCardBack = async (cardId: string, token: string) => {
+      const data = await fetchCardForOwner(cardId, token)
+      if (!data?.card?.imageUrl) {
+        return false
+      }
+      const shared = isLocalApiDev ? { ...data, shareUrl: localShareUrl(data.id) } : data
+      setCard(shared.card)
+      setSharedCard(shared)
+      setHasViewedFront(true)
+      setHasViewedInside(true)
+      setShowEditor(false)
+      setShowAccountPage(false)
+      setStep('inside')
+      return true
+    }
+
+    const refreshAfterPurchase = async () => {
+      const token = readAccountToken()
       if (!token) {
         setCreditNotice('Payment received. Confirm your mobile number to see your updated credits.')
         return
@@ -5225,37 +5336,198 @@ function App() {
 
       void reportCreditPurchaseConversions({ token, apiUrl, attempts: 8 })
 
-      for (let attempt = 0; attempt < 6; attempt += 1) {
+      let paymentPaid = false
+      let accountCredits: number | null = null
+      let serverCardSent = false
+      let serverCardAvailable = false
+      let serverDestinations: string[] = []
+
+      for (let attempt = 0; attempt < 8; attempt += 1) {
         try {
-          const response = await fetch(apiUrl('/api/account'), {
-            headers: { Authorization: `Bearer ${token}` },
-          })
-          if (response.ok) {
-            const data = await getApiJson(response, 'Unable to refresh credits.')
-            const accountCredits = parseCreditBalance(data.creditBalance)
-            if (accountCredits !== null) {
-              setCredits(accountCredits)
-              window.localStorage.setItem(creditStorageKey, String(accountCredits))
-              setCreditNotice('Thanks! Your credits are updated.')
-              if (finishSendAfterPurchaseRef.current && accountCredits >= sendCreditCostSingle) {
-                finishSendAfterPurchaseRef.current = false
-                setSendCreditOffer(false)
-                window.setTimeout(() => deliveryFormRef.current?.requestSubmit(), 400)
-              }
-              return
-            }
+          const data = await checkPaymentReturn(token, resumeCardId)
+          const nextCredits = parseCreditBalance(data.creditBalance)
+          if (nextCredits !== null) {
+            accountCredits = nextCredits
+            setCredits(nextCredits)
+            window.localStorage.setItem(creditStorageKey, String(nextCredits))
+          }
+          if (data?.payment?.status === 'paid') {
+            paymentPaid = true
+          }
+          if (data?.card?.available) {
+            serverCardAvailable = true
+          }
+          if (data?.card?.sent) {
+            serverCardSent = true
+            serverDestinations = Array.isArray(data.card.destinations)
+              ? data.card.destinations.map((entry: unknown) => String(entry || '').trim()).filter(Boolean)
+              : []
+          }
+          if (paymentPaid && nextCredits !== null) {
+            break
           }
         } catch {
-          // Retry while the webhook may still be settling.
+          // Keep checking while Stripe or the card restore may still be settling.
         }
         await sleep(1200)
       }
 
-      setCreditNotice('Payment received. Refresh the page if your credits are not updated yet.')
+      for (let attempt = 0; attempt < 20 && !checkoutRestoreSettledRef.current; attempt += 1) {
+        await sleep(250)
+      }
+
+      let cardIsBack = !resumeCardId || cardOnScreenRef.current || sharedCardIdRef.current === resumeCardId
+      if (resumeCardId && !cardIsBack) {
+        try {
+          cardIsBack = await bringCheckoutCardBack(resumeCardId, token)
+        } catch {
+          cardIsBack = false
+        }
+      }
+
+      let destinationsBack =
+        expectedDestinations.length === 0 ||
+        expectedDestinations.every((destination) =>
+          deliveryDestinationsRef.current.some((entry) => entry.trim().toLowerCase() === destination.toLowerCase()),
+        ) ||
+        serverCardSent
+      if (!destinationsBack && expectedDestinations.length > 0) {
+        setDeliveryDestinations(expectedDestinations)
+        destinationsBack = true
+      }
+
+      if (finishSend && paymentPaid && cardIsBack && (accountCredits ?? creditsRef.current) >= sendCreditCostSingle) {
+        finishSendAfterPurchaseRef.current = false
+        pendingFinishSendAfterPurchaseRef.current = true
+        setSendCreditOffer(false)
+      }
+
+      if (finishSend && pendingFinishSendAfterPurchaseRef.current) {
+        for (let attempt = 0; attempt < 16; attempt += 1) {
+          if (hasSentCurrentCardRef.current || isDeliveringRef.current) {
+            break
+          }
+          if (cardOnScreenRef.current && deliveryFormRef.current) {
+            pendingFinishSendAfterPurchaseRef.current = false
+            deliveryFormRef.current.requestSubmit()
+            break
+          }
+          await sleep(250)
+        }
+        for (let attempt = 0; attempt < 20 && isDeliveringRef.current; attempt += 1) {
+          await sleep(300)
+        }
+      }
+
+      if (resumeCardId && (finishSend || serverCardSent)) {
+        try {
+          const data = await checkPaymentReturn(token, resumeCardId)
+          if (data?.card?.sent) {
+            serverCardSent = true
+            serverDestinations = Array.isArray(data.card.destinations)
+              ? data.card.destinations.map((entry: unknown) => String(entry || '').trim()).filter(Boolean)
+              : serverDestinations
+          }
+          const nextCredits = parseCreditBalance(data.creditBalance)
+          if (nextCredits !== null) {
+            accountCredits = nextCredits
+            setCredits(nextCredits)
+            window.localStorage.setItem(creditStorageKey, String(nextCredits))
+          }
+        } catch {
+          // The on-screen send result is still used below.
+        }
+      }
+
+      if (serverCardSent) {
+        setHasSentCurrentCard(true)
+      }
+
+      clearCheckoutResume()
+      clearCheckoutResumeQueryParam()
+
+      const creditText =
+        accountCredits === null
+          ? 'your credits'
+          : `${accountCredits} ${accountCredits === 1 ? 'credit' : 'credits'}`
+      const sentTo = (serverDestinations[0] || expectedDestinations[0] || '').trim()
+
+      if (!paymentPaid) {
+        setCreditNotice('We could not confirm the payment yet. Refresh this page in a minute.')
+        if (resumeCardId && !cardIsBack) {
+          setDeliveryNotice('Your card is not back on this screen yet. Open it from My account if it stays missing.')
+        }
+        return
+      }
+
+      if (resumeCardId && !cardIsBack && !serverCardAvailable) {
+        setCreditNotice(`Payment received. You now have ${creditText}.`)
+        setDeliveryNotice('The card did not come back after payment. Open it from My account, then send it.')
+        return
+      }
+
+      if (resumeCardId && !cardIsBack) {
+        try {
+          cardIsBack = await bringCheckoutCardBack(resumeCardId, token)
+        } catch {
+          cardIsBack = false
+        }
+      }
+
+      if (resumeCardId && !cardIsBack) {
+        setCreditNotice(`Payment received. You now have ${creditText}.`)
+        setDeliveryNotice('The card did not come back after payment. Open it from My account, then send it.')
+        return
+      }
+
+      if (finishSend && !serverCardSent && !hasSentCurrentCardRef.current) {
+        setCreditNotice(`Payment received. You now have ${creditText}.`)
+        setDeliveryNotice(
+          destinationsBack
+            ? 'Your card is back, but it was not sent. Tap Send this card to finish.'
+            : 'Your card is back. Add the recipient again, then tap Send this card.',
+        )
+        return
+      }
+
+      if (serverCardSent || (finishSend && hasSentCurrentCardRef.current)) {
+        setCreditNotice(`Payment received. You now have ${creditText}.`)
+        setDeliveryNotice(sentTo ? `Your card was sent to ${sentTo}.` : 'Your card was sent.')
+        return
+      }
+
+      if (printOrder) {
+        setCreditNotice(`Thanks! Your credits are updated. You now have ${creditText}.`)
+        setDeliveryNotice('Your print order details are ready.')
+        return
+      }
+
+      if (resumeCardId) {
+        setCreditNotice(`Thanks! Your credits are updated. You now have ${creditText}.`)
+        setDeliveryNotice('Your card and recipients are ready to send.')
+        return
+      }
+
+      setCreditNotice(`Thanks! Your credits are updated. You now have ${creditText}.`)
     }
 
     void refreshAfterPurchase()
   }, [])
+
+  useEffect(() => {
+    if (!pendingFinishSendAfterPurchaseRef.current || !card || hasSentCurrentCard || isDelivering) {
+      return
+    }
+    if (credits < sendCreditCostSingle) {
+      return
+    }
+    const form = deliveryFormRef.current
+    if (!form) {
+      return
+    }
+    pendingFinishSendAfterPurchaseRef.current = false
+    form.requestSubmit()
+  }, [card, credits, hasSentCurrentCard, isDelivering, sendFormVisible])
 
   const accountSessionToken = accountSession?.token || ''
   useEffect(() => {
