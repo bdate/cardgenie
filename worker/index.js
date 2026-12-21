@@ -96,6 +96,12 @@ import {
   markAdConversionsReported,
   TEST_LOGIN_PHONE,
 } from './account-db.js'
+import {
+  linkSignedInAccount,
+  resolveEmailLoginAccount,
+  resolvePhoneLoginAccount,
+  rewriteSessionUser,
+} from './account-link.js'
 import { USAGE_KINDS, getAdminCosts, recordUsage, smsSegmentCount } from './costs.js'
 import { buildReport, isLastDayOfMonth, pacificNow, weekStartDay } from './daily-report.js'
 import { loadCheckoutAbandon } from './checkout-abandon.js'
@@ -4013,6 +4019,7 @@ const verifyEmailOtp = async (request, env, body) => {
     return jsonResponse(request, env, { error: 'That code does not match. Try again.' }, 400)
   }
 
+  await resolveEmailLoginAccount(env, email)
   const account = await upsertUserOnEmailLogin(env, { email, request })
   if (!account?.id) {
     return jsonResponse(request, env, { error: 'Account storage is not configured.' }, 500)
@@ -4239,6 +4246,7 @@ const handleVerifyAccountOtp = async (request, env) => {
 
     const userKey = `user:phone:${phoneE164}`
     const existingUser = (await env.CARD_STORE.get(userKey, 'json')) || null
+    await resolvePhoneLoginAccount(env, phoneE164)
     const account = await upsertUserOnLogin(env, {
       phoneE164,
       request,
@@ -5176,8 +5184,17 @@ const handleReminderAction = async (request, env, action) => {
   const db = await remindersDatabase(env)
   const body = request.method === 'GET' ? Object.fromEntries(new URL(request.url).searchParams) : ((await readJson(request)) || {})
   const result = await performReminderAction(db, session.userId, action, body)
+  const linked = await linkSignedInAccount(env, session.userId)
+  if (linked.merged) {
+    await rewriteSessionUser(env, session.token || readAccountToken(request), linked.user)
+    const joined = await performReminderAction(db, linked.userId, 'list', {})
+    if (joined.status === 200 && joined.body && typeof joined.body === 'object') {
+      joined.body.accountEmail = String(linked.user?.email || '')
+    }
+    return jsonResponse(request, env, joined.body, joined.status)
+  }
   if (result.status === 200 && result.body && typeof result.body === 'object') {
-    const user = await env.ACCOUNT_DB.prepare(`SELECT email FROM users WHERE id = ?`).bind(session.userId).first()
+    const user = await env.ACCOUNT_DB.prepare(`SELECT email FROM users WHERE id = ?`).bind(linked.userId).first()
     result.body.accountEmail = String(user?.email || '')
   }
   return jsonResponse(request, env, result.body, result.status)
@@ -6080,12 +6097,18 @@ const handleUpdateAccountProfile = async (request, env) => {
       return jsonResponse(request, env, { error: 'Unable to update your account.' }, 500)
     }
 
+    const linked = await linkSignedInAccount(env, session.userId)
+    if (linked.merged) {
+      await rewriteSessionUser(env, session.token || readAccountToken(request), linked.user)
+    }
+    const joined = linked.merged ? await getAccountForSession(env, linked.userId) : account
+
     return jsonResponse(request, env, {
       ok: true,
-      email: account.email || '',
-      preferredName: account.preferredName || '',
-      mailingAddress: account.mailingAddress || null,
-      account,
+      email: joined?.email || account.email || '',
+      preferredName: joined?.preferredName || account.preferredName || '',
+      mailingAddress: joined?.mailingAddress || account.mailingAddress || null,
+      account: joined || account,
     })
   } catch (error) {
     return jsonResponse(
@@ -7365,6 +7388,7 @@ const handleOrderPrintCard = async (request, env) => {
       throw orderError
     }
     await saveAccountEmail(env, { userId: session.userId, email: shopperEmail })
+    await linkSignedInAccount(env, session.userId)
     if (!isDefaultPrintMailFrom(mailFrom)) {
       await saveAccountMailingAddress(env, { userId: session.userId, mailingAddress: mailFrom })
     }
