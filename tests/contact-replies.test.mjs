@@ -10,6 +10,7 @@ import {
 } from '../worker/contact-messages.js'
 import {
   SUPPORT_SIGNATURE,
+  buildDraftNoticeCopy,
   extractReplyToken,
   handleContactApprovalEmail,
   isSendApproval,
@@ -58,6 +59,16 @@ test('accepts only a Send reply, even when the original draft is quoted', () => 
 test('reads the reply token from the approve address or subject', () => {
   const token = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
   assert.equal(extractReplyToken({ subject: `Draft reply for Teresa [${token}]` }), token)
+})
+
+test('sends the draft notice only to support', () => {
+  const copy = buildDraftNoticeCopy({
+    note: { name: 'Teresa Hazlett', email: 'hazlettteresa@gmail.com', topic: 'Credits and Billing', message: 'How can I upgrade?' },
+    draft: { subject: 'Your reminder plan', text: 'Hi Teresa,\n\nThe $10 plan covers 100 dates.' },
+    token: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+  })
+  assert.equal(copy.cc, undefined)
+  assert.equal(copy.replyTo, 'approve@reply.card-genie.com')
 })
 
 test('copies support and keeps the Victor signature on the shopper email', () => {

@@ -100,7 +100,7 @@ import { USAGE_KINDS, getAdminCosts, recordUsage, smsSegmentCount } from './cost
 import { buildReport, isLastDayOfMonth, pacificNow, weekStartDay } from './daily-report.js'
 import { loadCheckoutAbandon } from './checkout-abandon.js'
 import { listContactMessages, saveContactMessage } from './contact-messages.js'
-import { handleContactApprovalEmail, prepareContactDraft } from './contact-replies.js'
+import { CONTACT_FORM_TO, handleContactApprovalEmail, prepareContactDraft } from './contact-replies.js'
 import {
   deleteCoverThumb,
   ensureCoverThumbForRecord,
@@ -2097,7 +2097,6 @@ const handlePopularOccasions = async (request, env) => {
   return jsonResponse(request, env, { occasions: occasions || [] })
 }
 
-const CONTACT_TO = 'cardgenie@gcuniverse.com'
 const CONTACT_TOPICS = new Set(['General questions', 'Credits and Billing', 'Privacy', 'Suggestions', 'Other'])
 const CONTACT_MIN_FILL_MS = 3000
 const CONTACT_MAX_PER_HOUR = 5
@@ -2207,7 +2206,7 @@ const handleContact = async (request, env, ctx) => {
     else await draftWork
   }
   try {
-    await sendEmailDelivery({ env, to: CONTACT_TO, copy })
+    await sendEmailDelivery({ env, to: CONTACT_FORM_TO, copy })
   } catch (error) {
     console.error('contact send failed', error)
     return jsonResponse(request, env, { error: 'We couldn’t send that just now. Please try again in a minute.' }, 502)

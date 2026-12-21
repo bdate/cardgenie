@@ -7,10 +7,11 @@ import {
 } from './contact-messages.js'
 import { planIsActive } from './reminder-dates.js'
 
-export const CONTACT_TO = 'cardgenie@gcuniverse.com'
-export const SUPPORT_CC = 'support@card-genie.com'
+export const CONTACT_FORM_TO = 'support@card-genie.com'
+export const SUPPORT_CC = CONTACT_FORM_TO
 export const APPROVE_MAILBOX = 'approve@reply.card-genie.com'
 export const APPROVE_SENDERS = new Set([
+  'support@card-genie.com',
   'cardgenie@gcuniverse.com',
   'nasser@gcuniverse.com',
 ])
@@ -319,7 +320,7 @@ export const prepareContactDraft = async (env, saved, note, { sendEmail }) => {
   await saveContactDraft(env, { id: saved.id, subject: draft.subject, text: draft.text })
   await sendEmail({
     env,
-    to: CONTACT_TO,
+    to: CONTACT_FORM_TO,
     copy: buildDraftNoticeCopy({ note, draft, token: saved.replyToken }),
   })
   return draft
@@ -358,7 +359,7 @@ export const handleContactApprovalEmail = async (message, env, { sendEmail }) =>
   if (!isSendApproval(text)) {
     await sendEmail({
       env,
-      to: CONTACT_TO,
+      to: CONTACT_FORM_TO,
       copy: {
         subject: `Not sent: ${note.name}`,
         text: `Nothing was sent to ${note.email}. Reply Send to the draft email if you want that reply to go out.`,
@@ -370,7 +371,7 @@ export const handleContactApprovalEmail = async (message, env, { sendEmail }) =>
   const result = await sendApprovedContactReply(env, note, { sendEmail })
   await sendEmail({
     env,
-    to: CONTACT_TO,
+    to: CONTACT_FORM_TO,
     copy: {
       subject: result.alreadySent ? `Already sent: ${note.name}` : `Sent: ${note.name}`,
       text: result.alreadySent
