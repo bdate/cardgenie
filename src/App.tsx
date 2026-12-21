@@ -12236,7 +12236,7 @@ function App() {
       const registrationMessage =
         data.isNew && bonusCredits > 0
           ? `${confirmedLabel}. We added ${bonusCredits} credits for registering.`
-          : data.message || `${confirmedLabel}. You can send the card.`
+          : String(data.message || `${confirmedLabel}. You can send the card.`)
       if (continueList && !signingInFromAccount) {
         window.setTimeout(() => void sendHolidayList(), 0)
       } else if (continueSend && !signingInFromAccount) {
