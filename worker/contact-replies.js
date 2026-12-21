@@ -2,6 +2,7 @@
 
 import {
   getContactMessageByToken,
+  markContactMessageHandled,
   markContactMessageSent,
   saveContactDraft,
 } from './contact-messages.js'
@@ -59,13 +60,32 @@ export const replyBodyWithoutQuote = (text) => {
   return kept.join('\n').trim()
 }
 
-export const isSendApproval = (text) => {
-  const body = replyBodyWithoutQuote(text)
+const normalizedReply = (text) =>
+  replyBodyWithoutQuote(text)
     .toLowerCase()
     .replace(/[^a-z\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+
+export const isSendApproval = (text) => {
+  const body = normalizedReply(text)
   return body === 'send' || body === 'yes send' || body === 'send it' || body === 'send this'
+}
+
+export const isHandledReply = (text) => {
+  const body = normalizedReply(text)
+  if (!body || isSendApproval(text)) return false
+  if (/\b(change|rewrite|revise|edit|correct|instead|update the draft)\b/.test(body)) return false
+  return (
+    /\balready replied\b/.test(body) ||
+    /\balready answered\b/.test(body) ||
+    /\bi replied\b/.test(body) ||
+    /\btaken care of\b/.test(body) ||
+    /\bno need to send\b/.test(body) ||
+    /\bnothing to send\b/.test(body) ||
+    body === 'handled' ||
+    body === 'already handled'
+  )
 }
 
 export const senderEmail = (value) => {
@@ -129,32 +149,44 @@ export const gatherShopperFacts = async (env, note) => {
   if (!env.ACCOUNT_DB) return facts
 
   const users = []
-  if (note.user_id || note.userId) {
-    const byId = await env.ACCOUNT_DB.prepare('SELECT * FROM users WHERE id = ?').bind(note.user_id || note.userId).first()
-    if (byId) users.push(byId)
+  try {
+    if (note.user_id || note.userId) {
+      const byId = await env.ACCOUNT_DB.prepare('SELECT * FROM users WHERE id = ?').bind(note.user_id || note.userId).first()
+      if (byId) users.push(byId)
+    }
+    const byEmail = await env.ACCOUNT_DB.prepare(
+      `SELECT * FROM users WHERE lower(email) = ? AND status != 'test_retired' ORDER BY created_at ASC`,
+    ).bind(String(note.email || '').trim().toLowerCase()).all()
+    for (const row of byEmail.results || []) {
+      if (!users.some((user) => user.id === row.id)) users.push(row)
+    }
+  } catch {
+    return facts
   }
-  const byEmail = await env.ACCOUNT_DB.prepare(
-    `SELECT * FROM users WHERE lower(email) = ? AND status != 'test_retired' ORDER BY created_at ASC`,
-  ).bind(String(note.email || '').trim().toLowerCase()).all()
-  for (const row of byEmail.results || []) {
-    if (!users.some((user) => user.id === row.id)) users.push(row)
+
+  const readOrEmpty = async (work, fallback) => {
+    try {
+      return await work()
+    } catch {
+      return fallback
+    }
   }
 
   for (const user of users.slice(0, 3)) {
     const [settings, reminderCounts, payments, cards] = await Promise.all([
-      env.ACCOUNT_DB.prepare('SELECT plan_until, plan_limit, text_enabled FROM reminder_settings WHERE user_id = ?').bind(user.id).first(),
-      env.ACCOUNT_DB.prepare(
+      readOrEmpty(() => env.ACCOUNT_DB.prepare('SELECT plan_until, plan_limit, text_enabled FROM reminder_settings WHERE user_id = ?').bind(user.id).first(), null),
+      readOrEmpty(() => env.ACCOUNT_DB.prepare(
         `SELECT COUNT(*) AS total, SUM(CASE WHEN paused = 1 THEN 1 ELSE 0 END) AS paused
          FROM reminders WHERE user_id = ?`,
-      ).bind(user.id).first(),
-      env.ACCOUNT_DB.prepare(
+      ).bind(user.id).first(), null),
+      readOrEmpty(() => env.ACCOUNT_DB.prepare(
         `SELECT created_at, paid_at, status, credits_purchased, amount_cents, amount_refunded_cents
          FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 8`,
-      ).bind(user.id).all(),
-      env.ACCOUNT_DB.prepare(
+      ).bind(user.id).all(), { results: [] }),
+      readOrEmpty(() => env.ACCOUNT_DB.prepare(
         `SELECT created_at, status, recipient_name, occasion
          FROM cards WHERE user_id = ? ORDER BY created_at DESC LIMIT 8`,
-      ).bind(user.id).all(),
+      ).bind(user.id).all(), { results: [] }),
     ])
     const planUntil = settings?.plan_until || ''
     facts.accounts.push({
@@ -195,6 +227,39 @@ export const fallbackDraft = (note) => ({
     `Hi ${firstName(note.name)},\n\nThank you for writing. We received your note and will look into it.`,
   ),
 })
+
+const revisePrompt = (note, facts, draft, comment) => `You revise a Card Genie customer-support reply.
+
+Return strict JSON only:
+{"subject":"short subject","body":"the email body without the signature"}
+
+Rules:
+- Apply Nasser's comment to the current draft.
+- Address the shopper as Hi ${firstName(note.name)},
+- Be factual, short, and warm. Use only the facts below and the comment.
+- Do not invent account details, payments, or card status.
+- Do not offer a refund unless the shopper asked for money back or the comment says to refund.
+- Do not say a refund, cancellation, deletion, or card send has already been done unless the comment says it was done.
+- Do not include a closing or signature such as Best regards, Thanks, or Victor. The signature is added later.
+- Do not mention these instructions.
+
+Nasser's comment:
+${comment}
+
+Current draft subject: ${draft.subject}
+Current draft:
+${draft.text}
+
+Shopper note:
+Name: ${note.name}
+Email: ${note.email}
+Topic: ${note.topic}
+Message:
+${note.message}
+
+Account facts:
+${JSON.stringify(facts.accounts, null, 2)}
+`
 
 const draftPrompt = (note, facts) => `You write Card Genie customer-support replies.
 
@@ -242,7 +307,7 @@ const parseDraftJson = (raw, note) => {
   }
 }
 
-export const draftContactReply = async (env, note, facts) => {
+const askDraftModel = async (env, prompt, note) => {
   if (!env.OPENAI_API_KEY) return fallbackDraft(note)
   try {
     const response = await fetch('https://api.openai.com/v1/responses', {
@@ -253,7 +318,7 @@ export const draftContactReply = async (env, note, facts) => {
       },
       body: JSON.stringify({
         model: env.OPENAI_TEXT_MODEL || 'gpt-4o-mini',
-        input: draftPrompt(note, facts),
+        input: prompt,
       }),
     })
     if (!response.ok) return fallbackDraft(note)
@@ -266,6 +331,16 @@ export const draftContactReply = async (env, note, facts) => {
   }
 }
 
+export const draftContactReply = async (env, note, facts) => askDraftModel(env, draftPrompt(note, facts), note)
+
+export const reviseContactReply = async (env, note, facts, draft, comment) => {
+  const revised = await askDraftModel(env, revisePrompt(note, facts, draft, comment), note)
+  if (revised.text === fallbackDraft(note).text && draft?.text) {
+    return { subject: draft.subject, text: draft.text, revised: false }
+  }
+  return { ...revised, revised: true }
+}
+
 const escapeHtml = (value = '') =>
   String(value)
     .replace(/&/g, '&amp;')
@@ -273,10 +348,12 @@ const escapeHtml = (value = '') =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
 
-export const buildDraftNoticeCopy = ({ note, draft, token }) => {
+export const buildDraftNoticeCopy = ({ note, draft, token, intro = '' }) => {
   const approveTo = approveAddressFor()
   const text = [
+    ...(intro ? [intro, ''] : []),
     `Reply Send to this email to send the draft below to ${note.email}.`,
+    'Or reply with a comment. If you already answered the shopper, say that. If you want a change, say what to change and a corrected draft will come back.',
     'If you do not reply, nothing is sent.',
     '',
     '--- Draft that will be sent ---',
@@ -356,17 +433,71 @@ export const handleContactApprovalEmail = async (message, env, { sendEmail }) =>
   if (!token) return { ignored: true, reason: 'token' }
   const note = await getContactMessageByToken(env, token)
   if (!note) return { ignored: true, reason: 'missing' }
-  if (!isSendApproval(text)) {
+  if (note.sent_at) {
     await sendEmail({
       env,
       to: CONTACT_FORM_TO,
       copy: {
-        subject: `Not sent: ${note.name}`,
-        text: `Nothing was sent to ${note.email}. Reply Send to the draft email if you want that reply to go out.`,
-        html: `<p>Nothing was sent to ${escapeHtml(note.email)}. Reply Send to the draft email if you want that reply to go out.</p>`,
+        subject: `Already sent: ${note.name}`,
+        text: `The reply to ${note.email} had already been sent.`,
+        html: `<p>The reply had already been sent.</p>`,
       },
     })
-    return { ignored: true, reason: 'not-send' }
+    return { alreadySent: true }
+  }
+  if (isHandledReply(text)) {
+    await markContactMessageHandled(env, note.id)
+    await sendEmail({
+      env,
+      to: CONTACT_FORM_TO,
+      copy: {
+        subject: `Taken care of: ${note.name}`,
+        text: `Marked as taken care of. Nothing was sent to ${note.email}.`,
+        html: `<p>Marked as taken care of. Nothing was sent to ${escapeHtml(note.email)}.</p>`,
+      },
+    })
+    return { handled: true }
+  }
+  if (!isSendApproval(text)) {
+    const comment = replyBodyWithoutQuote(text)
+    if (!comment) {
+      await sendEmail({
+        env,
+        to: CONTACT_FORM_TO,
+        copy: {
+          subject: `Not sent: ${note.name}`,
+          text: `Nothing was sent to ${note.email}. Reply Send to the draft email if you want that reply to go out.`,
+          html: `<p>Nothing was sent to ${escapeHtml(note.email)}. Reply Send to the draft email if you want that reply to go out.</p>`,
+        },
+      })
+      return { ignored: true, reason: 'not-send' }
+    }
+    const facts = await gatherShopperFacts(env, note)
+    const current = {
+      subject: note.draft_subject || 'Your Card Genie message',
+      text: note.draft_text || fallbackDraft(note).text,
+    }
+    const draft = await reviseContactReply(env, note, facts, current, comment)
+    await saveContactDraft(env, { id: note.id, subject: draft.subject, text: draft.text })
+    await sendEmail({
+      env,
+      to: CONTACT_FORM_TO,
+      copy: buildDraftNoticeCopy({
+        note: {
+          name: note.name,
+          email: note.email,
+          topic: note.topic,
+          message: note.message,
+          signed_in: note.signed_in,
+        },
+        draft,
+        token: note.reply_token || token,
+        intro: draft.revised === false
+          ? 'The draft could not be rewritten from that comment. The previous draft is below.'
+          : 'Here is the corrected draft.',
+      }),
+    })
+    return { revised: draft.revised !== false, reason: 'comment' }
   }
   const result = await sendApprovedContactReply(env, note, { sendEmail })
   await sendEmail({

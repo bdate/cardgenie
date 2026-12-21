@@ -119,6 +119,17 @@ export const markContactMessageSent = async (env, id) => {
   ).bind(now, now, id).run()
 }
 
+export const markContactMessageHandled = async (env, id) => {
+  if (!env.ACCOUNT_DB || !id) return
+  await ensureContactMessages(env.ACCOUNT_DB)
+  const now = new Date().toISOString()
+  await env.ACCOUNT_DB.prepare(
+    `UPDATE contact_messages
+     SET answered_at = ?, status = 'handled'
+     WHERE id = ? AND sent_at IS NULL`,
+  ).bind(now, id).run()
+}
+
 export const deleteContactMessagesForUser = async (db, { userId, email }) => {
   if (!db) return
   await ensureContactMessages(db)

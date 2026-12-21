@@ -13,6 +13,7 @@ import {
   buildDraftNoticeCopy,
   extractReplyToken,
   handleContactApprovalEmail,
+  isHandledReply,
   isSendApproval,
   shopperReplyCopy,
   withSupportSignature,
@@ -56,6 +57,14 @@ test('accepts only a Send reply, even when the original draft is quoted', () => 
   assert.equal(isSendApproval(''), false)
 })
 
+test('treats an already-answered note as handled, and a rewrite as a comment', () => {
+  assert.equal(isHandledReply('I already replied back to Teresa'), true)
+  assert.equal(isHandledReply('Taken care of'), true)
+  assert.equal(isHandledReply('Please change the second sentence.'), false)
+  assert.equal(isHandledReply('I already replied, but change the refund sentence.'), false)
+  assert.equal(isHandledReply('Send'), false)
+})
+
 test('reads the reply token from the approve address or subject', () => {
   const token = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
   assert.equal(extractReplyToken({ subject: `Draft reply for Teresa [${token}]` }), token)
@@ -69,6 +78,7 @@ test('sends the draft notice only to support', () => {
   })
   assert.equal(copy.cc, undefined)
   assert.equal(copy.replyTo, 'approve@reply.card-genie.com')
+  assert.match(copy.text, /Or reply with a comment/)
 })
 
 test('copies support and keeps the Victor signature on the shopper email', () => {
@@ -81,7 +91,64 @@ test('copies support and keeps the Victor signature on the shopper email', () =>
   assert.match(copy.text, /Regards,\nVictor - Card Genie Support Team$/)
 })
 
-test('does not send the shopper reply unless the approval is Send', async () => {
+test('a comment rewrites the draft and does not email the shopper', async () => {
+  const env = { ACCOUNT_DB: database(), OPENAI_API_KEY: 'test-key' }
+  const saved = await saveContactMessage(env, {
+    name: 'Teresa Hazlett',
+    email: 'hazlettteresa@gmail.com',
+    topic: 'Credits and Billing',
+    message: 'How can I upgrade to the $24 plan?',
+    signedIn: 'Not signed in',
+  })
+  await saveContactDraft(env, {
+    id: saved.id,
+    subject: 'Your reminder plan',
+    text: withSupportSignature('Hi Teresa,\n\nThe $10 plan already covers 100 dates.'),
+  })
+
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      output_text: JSON.stringify({
+        subject: 'Your reminder plan',
+        body: 'Hi Teresa,\n\nYes, we will refund your $10 payment.',
+      }),
+    }),
+  })
+
+  const sent = []
+  const message = {
+    from: 'cardgenie@gcuniverse.com',
+    to: 'approve@reply.card-genie.com',
+    headers: { get: () => `Re: Draft reply for Teresa [${saved.replyToken}]` },
+    raw: new TextEncoder().encode('Please rewrite this. Say we will refund the $10.'),
+    setReject() {},
+  }
+  try {
+    const result = await handleContactApprovalEmail(message, env, {
+      sendEmail: async (payload) => {
+        sent.push(payload)
+      },
+    })
+    assert.equal(result.reason, 'comment')
+    assert.equal(result.revised, true)
+    assert.equal(sent.some((item) => item.to === 'hazlettteresa@gmail.com'), false)
+    const notice = sent.find((item) => item.to === 'support@card-genie.com')
+    assert.ok(notice)
+    assert.match(notice.copy.text, /Yes, we will refund your \$10 payment/)
+    assert.match(notice.copy.subject, new RegExp(saved.replyToken))
+    const row = await getContactMessageByToken(env, saved.replyToken)
+    assert.equal(row.status, 'drafted')
+    assert.equal(row.sent_at, null)
+    assert.match(row.draft_text, /Yes, we will refund your \$10 payment/)
+    assert.match(row.draft_text, /Regards,\nVictor - Card Genie Support Team$/)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('an already-answered reply marks the note handled and does not email the shopper', async () => {
   const env = { ACCOUNT_DB: database() }
   const saved = await saveContactMessage(env, {
     name: 'Teresa Hazlett',
@@ -97,23 +164,84 @@ test('does not send the shopper reply unless the approval is Send', async () => 
   })
 
   const sent = []
-  const message = {
-    from: 'cardgenie@gcuniverse.com',
+  const result = await handleContactApprovalEmail({
+    from: 'nasser@gcuniverse.com',
     to: 'approve@reply.card-genie.com',
     headers: { get: () => `Re: Draft reply for Teresa [${saved.replyToken}]` },
-    raw: new TextEncoder().encode('Please rewrite this.'),
+    raw: new TextEncoder().encode('I already replied back to Teresa'),
     setReject() {},
-  }
-  const result = await handleContactApprovalEmail(message, env, {
+  }, env, {
     sendEmail: async (payload) => {
       sent.push(payload)
     },
   })
-  assert.equal(result.reason, 'not-send')
+  assert.equal(result.handled, true)
   assert.equal(sent.some((item) => item.to === 'hazlettteresa@gmail.com'), false)
-  const rows = await listContactMessages(env)
-  assert.equal(rows[0].status, 'drafted')
-  assert.equal(rows[0].sent_at, null)
+  assert.match(sent[0].copy.subject, /Taken care of/)
+  const row = await getContactMessageByToken(env, saved.replyToken)
+  assert.equal(row.status, 'handled')
+  assert.ok(row.answered_at)
+  assert.equal(row.sent_at, null)
+})
+
+test('Send after a comment emails the corrected draft', async () => {
+  const env = { ACCOUNT_DB: database(), OPENAI_API_KEY: 'test-key' }
+  const saved = await saveContactMessage(env, {
+    name: 'Teresa Hazlett',
+    email: 'hazlettteresa@gmail.com',
+    topic: 'Credits and Billing',
+    message: 'How can I upgrade to the $24 plan?',
+    signedIn: 'Not signed in',
+  })
+  await saveContactDraft(env, {
+    id: saved.id,
+    subject: 'Your reminder plan',
+    text: withSupportSignature('Hi Teresa,\n\nThe $10 plan already covers 100 dates.'),
+  })
+
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      output_text: JSON.stringify({
+        subject: 'Your reminder plan',
+        body: 'Hi Teresa,\n\nYes, we will refund your $10 payment.',
+      }),
+    }),
+  })
+
+  const sent = []
+  try {
+    await handleContactApprovalEmail({
+      from: 'cardgenie@gcuniverse.com',
+      to: 'approve@reply.card-genie.com',
+      headers: { get: () => `Re: Draft reply for Teresa [${saved.replyToken}]` },
+      raw: new TextEncoder().encode('Say we will refund the $10.'),
+      setReject() {},
+    }, env, {
+      sendEmail: async (payload) => {
+        sent.push(payload)
+      },
+    })
+    const result = await handleContactApprovalEmail({
+      from: 'Nasser <cardgenie@gcuniverse.com>',
+      to: 'approve@reply.card-genie.com',
+      headers: { get: () => `Re: Draft reply for Teresa [${saved.replyToken}]` },
+      raw: new TextEncoder().encode('Send'),
+      setReject() {},
+    }, env, {
+      sendEmail: async (payload) => {
+        sent.push(payload)
+      },
+    })
+    assert.equal(result.sent, true)
+    const shopper = sent.find((item) => item.to === 'hazlettteresa@gmail.com')
+    assert.ok(shopper)
+    assert.match(shopper.copy.text, /Yes, we will refund your \$10 payment/)
+    assert.deepEqual(shopper.copy.cc, ['support@card-genie.com'])
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 test('sends the stored draft only after Send, then marks the note answered', async () => {
