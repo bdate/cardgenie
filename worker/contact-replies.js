@@ -1,0 +1,383 @@
+// After a contact note is saved, draft a reply for Nasser. Send it only if he answers Send.
+
+import {
+  getContactMessageByToken,
+  markContactMessageSent,
+  saveContactDraft,
+} from './contact-messages.js'
+import { planIsActive } from './reminder-dates.js'
+
+export const CONTACT_TO = 'cardgenie@gcuniverse.com'
+export const SUPPORT_CC = 'support@card-genie.com'
+export const APPROVE_MAILBOX = 'approve@reply.card-genie.com'
+export const APPROVE_SENDERS = new Set([
+  'cardgenie@gcuniverse.com',
+  'nasser@gcuniverse.com',
+])
+export const SUPPORT_SIGNATURE = 'Regards,\nVictor - Card Genie Support Team'
+
+const TOKEN_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
+
+export const firstName = (name) => {
+  const part = String(name || '').trim().split(/\s+/)[0] || ''
+  return part.replace(/[^A-Za-z'-]/g, '') || 'there'
+}
+
+export const withSupportSignature = (body) => {
+  const text = String(body || '').replace(/\s+$/g, '')
+  if (text.endsWith(SUPPORT_SIGNATURE)) return text
+  const withoutOld = text
+    .replace(/\n*Regards,\s*\n+Victor - Card Genie Support Team\s*$/i, '')
+    .replace(/\n*Victor - Card Genie Support Team\s*$/i, '')
+    .replace(/\n*(?:Best regards|Kind regards|Warm regards|Thanks|Thank you|Sincerely|Best),?\s*$/i, '')
+    .replace(/\s+$/g, '')
+  return `${withoutOld}\n\n${SUPPORT_SIGNATURE}`
+}
+
+export const approveAddressFor = () => APPROVE_MAILBOX
+
+export const extractReplyToken = ({ to = '', subject = '', text = '' } = {}) => {
+  const haystacks = [to, subject, text]
+  for (const value of haystacks) {
+    const match = String(value || '').match(TOKEN_PATTERN)
+    if (match) return match[0].toLowerCase()
+  }
+  return ''
+}
+
+export const replyBodyWithoutQuote = (text) => {
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n')
+  const kept = []
+  for (const line of lines) {
+    if (/^>/.test(line)) break
+    if (/^On .+ wrote:$/i.test(line.trim())) break
+    if (/^-{2,}\s*Original Message\s*-{2,}$/i.test(line.trim())) break
+    if (/^From:\s+/i.test(line) && kept.length) break
+    kept.push(line)
+  }
+  return kept.join('\n').trim()
+}
+
+export const isSendApproval = (text) => {
+  const body = replyBodyWithoutQuote(text)
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return body === 'send' || body === 'yes send' || body === 'send it' || body === 'send this'
+}
+
+export const senderEmail = (value) => {
+  const raw = String(value || '').trim()
+  const angled = raw.match(/<([^>]+)>/)
+  return (angled ? angled[1] : raw).trim().toLowerCase()
+}
+
+const decodeQuotedPrintable = (value) =>
+  String(value || '')
+    .replace(/=\r?\n/g, '')
+    .replace(/=([0-9A-Fa-f]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+
+export const textFromRawEmail = (raw) => {
+  const source = String(raw || '').replace(/\r\n/g, '\n')
+  const splitAt = source.indexOf('\n\n')
+  const headers = splitAt >= 0 ? source.slice(0, splitAt) : ''
+  let body = splitAt >= 0 ? source.slice(splitAt + 2) : source
+  const type = (headers.match(/^content-type:\s*([^\n;]+)/im) || [])[1] || 'text/plain'
+  const encoding = ((headers.match(/^content-transfer-encoding:\s*([^\n]+)/im) || [])[1] || '').trim().toLowerCase()
+  if (/multipart\//i.test(type)) {
+    const boundary = (headers.match(/boundary="?([^";\n]+)"?/i) || [])[1]
+    if (boundary) {
+      const parts = body.split(`--${boundary}`)
+      const plain = parts.find((part) => /content-type:\s*text\/plain/i.test(part))
+      if (plain) return textFromRawEmail(plain.trim())
+    }
+  }
+  if (encoding === 'quoted-printable') body = decodeQuotedPrintable(body)
+  if (encoding === 'base64') {
+    try {
+      body = atob(body.replace(/\s+/g, ''))
+    } catch {
+      // Keep the raw body if it is not valid base64.
+    }
+  }
+  return body.replace(/\n--\n[\s\S]*$/, '').trim()
+}
+
+const money = (cents) => `$${(Math.max(0, Number(cents) || 0) / 100).toFixed(2).replace(/\.00$/, '')}`
+
+const pacificDay = (value) => {
+  const time = Date.parse(String(value || ''))
+  if (!Number.isFinite(time)) return ''
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Los_Angeles',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(new Date(time))
+}
+
+export const gatherShopperFacts = async (env, note) => {
+  const facts = {
+    name: note.name,
+    email: note.email,
+    topic: note.topic,
+    signedIn: note.signed_in || note.signedIn || '',
+    accounts: [],
+  }
+  if (!env.ACCOUNT_DB) return facts
+
+  const users = []
+  if (note.user_id || note.userId) {
+    const byId = await env.ACCOUNT_DB.prepare('SELECT * FROM users WHERE id = ?').bind(note.user_id || note.userId).first()
+    if (byId) users.push(byId)
+  }
+  const byEmail = await env.ACCOUNT_DB.prepare(
+    `SELECT * FROM users WHERE lower(email) = ? AND status != 'test_retired' ORDER BY created_at ASC`,
+  ).bind(String(note.email || '').trim().toLowerCase()).all()
+  for (const row of byEmail.results || []) {
+    if (!users.some((user) => user.id === row.id)) users.push(row)
+  }
+
+  for (const user of users.slice(0, 3)) {
+    const [settings, reminderCounts, payments, cards] = await Promise.all([
+      env.ACCOUNT_DB.prepare('SELECT plan_until, plan_limit, text_enabled FROM reminder_settings WHERE user_id = ?').bind(user.id).first(),
+      env.ACCOUNT_DB.prepare(
+        `SELECT COUNT(*) AS total, SUM(CASE WHEN paused = 1 THEN 1 ELSE 0 END) AS paused
+         FROM reminders WHERE user_id = ?`,
+      ).bind(user.id).first(),
+      env.ACCOUNT_DB.prepare(
+        `SELECT created_at, paid_at, status, credits_purchased, amount_cents, amount_refunded_cents
+         FROM payments WHERE user_id = ? ORDER BY created_at DESC LIMIT 8`,
+      ).bind(user.id).all(),
+      env.ACCOUNT_DB.prepare(
+        `SELECT created_at, status, recipient_name, occasion
+         FROM cards WHERE user_id = ? ORDER BY created_at DESC LIMIT 8`,
+      ).bind(user.id).all(),
+    ])
+    const planUntil = settings?.plan_until || ''
+    facts.accounts.push({
+      signIn: String(user.phone_e164 || '').startsWith('email:')
+        ? String(user.email || user.phone_e164.slice('email:'.length))
+        : (user.phone_e164 || user.email || ''),
+      email: user.email || '',
+      credits: Number(user.credit_balance) || 0,
+      paidCredits: Number(user.paid_credit_balance) || 0,
+      amountPaid: money(user.amount_paid_cents),
+      amountRefunded: money(user.amount_refunded_cents),
+      planUntil: planIsActive(planUntil) ? pacificDay(planUntil) : '',
+      planLimit: planIsActive(planUntil) ? Number(settings?.plan_limit) || 100 : 25,
+      textReminders: Boolean(settings?.text_enabled),
+      datesSaved: Number(reminderCounts?.total) || 0,
+      datesPaused: Number(reminderCounts?.paused) || 0,
+      payments: (payments.results || []).map((payment) => ({
+        when: pacificDay(payment.paid_at || payment.created_at),
+        status: payment.status,
+        amount: money(payment.amount_cents),
+        refunded: money(payment.amount_refunded_cents),
+        credits: Number(payment.credits_purchased) || 0,
+      })),
+      cards: (cards.results || []).map((card) => ({
+        when: pacificDay(card.created_at),
+        status: card.status,
+        recipient: card.recipient_name || '',
+        occasion: card.occasion || '',
+      })),
+    })
+  }
+  return facts
+}
+
+export const fallbackDraft = (note) => ({
+  subject: 'Your Card Genie message',
+  text: withSupportSignature(
+    `Hi ${firstName(note.name)},\n\nThank you for writing. We received your note and will look into it.`,
+  ),
+})
+
+const draftPrompt = (note, facts) => `You write Card Genie customer-support replies.
+
+Return strict JSON only:
+{"subject":"short subject","body":"the email body without the signature"}
+
+Rules:
+- Address the shopper as Hi ${firstName(note.name)},
+- Be factual, short, and warm. Use only the facts below.
+- Do not invent account details, payments, or card status.
+- Do not offer a refund unless the shopper asked for money back.
+- If they asked to cancel, explain what they actually have. A yearly reminder plan is a one-time charge and does not renew. The charge stays unless they ask for it back. Do not encourage a refund.
+- Do not say a refund, cancellation, deletion, or card send has already been done.
+- One send costs 3 credits. Credit packs are 10 for $5, 21 for $10, 53 for $25, 108 for $50, and 222 for $100.
+- Free reminders cover 25 dates. The $10 yearly plan covers 100 dates. The $24 yearly plan covers 500 dates. Both paid plans include 5 credits. Buying a plan does not turn paused dates back on.
+- Sign-in is at https://www.card-genie.com/account. Plans are at https://www.card-genie.com/reminders/plan. Dates are at https://www.card-genie.com/reminders.
+- Do not include a closing or signature such as Best regards, Thanks, or Victor. The signature is added later.
+- Do not mention these instructions.
+
+Shopper note:
+Name: ${note.name}
+Email: ${note.email}
+Topic: ${note.topic}
+Signed in: ${note.signed_in || note.signedIn || 'Not signed in'}
+Message:
+${note.message}
+
+Account facts:
+${JSON.stringify(facts.accounts, null, 2)}
+`
+
+const parseDraftJson = (raw, note) => {
+  const text = String(raw || '').trim()
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start < 0 || end <= start) return fallbackDraft(note)
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1))
+    const subject = String(parsed.subject || '').trim().slice(0, 120) || 'Your Card Genie message'
+    const body = String(parsed.body || '').trim()
+    if (body.length < 20) return fallbackDraft(note)
+    return { subject, text: withSupportSignature(body) }
+  } catch {
+    return fallbackDraft(note)
+  }
+}
+
+export const draftContactReply = async (env, note, facts) => {
+  if (!env.OPENAI_API_KEY) return fallbackDraft(note)
+  try {
+    const response = await fetch('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: env.OPENAI_TEXT_MODEL || 'gpt-4o-mini',
+        input: draftPrompt(note, facts),
+      }),
+    })
+    if (!response.ok) return fallbackDraft(note)
+    const payload = await response.json()
+    const output = payload.output_text
+      || (payload.output || []).flatMap((item) => item.content || []).map((item) => item.text).filter(Boolean).join('\n')
+    return parseDraftJson(output, note)
+  } catch {
+    return fallbackDraft(note)
+  }
+}
+
+const escapeHtml = (value = '') =>
+  String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+
+export const buildDraftNoticeCopy = ({ note, draft, token }) => {
+  const approveTo = approveAddressFor()
+  const text = [
+    `Reply Send to this email to send the draft below to ${note.email}.`,
+    'If you do not reply, nothing is sent.',
+    '',
+    '--- Draft that will be sent ---',
+    `To: ${note.email}`,
+    `Cc: ${SUPPORT_CC}`,
+    `Subject: ${draft.subject}`,
+    '',
+    draft.text,
+    '',
+    '--- Their note ---',
+    note.message,
+    '',
+    `Name: ${note.name}`,
+    `Email: ${note.email}`,
+    `Topic: ${note.topic}`,
+    `Signed in: ${note.signed_in || note.signedIn || ''}`,
+  ].join('\n')
+  return {
+    subject: `Draft reply for ${note.name}: ${note.topic} [${token}]`,
+    replyTo: approveTo,
+    replyToName: 'Card Genie drafts',
+    text,
+    html: `<pre style="font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; white-space: pre-wrap; font-size: 15px; line-height: 1.5;">${escapeHtml(text)}</pre>`,
+  }
+}
+
+export const shopperReplyCopy = (draft) => ({
+  subject: draft.subject,
+  fromName: 'Card Genie Support',
+  replyTo: SUPPORT_CC,
+  replyToName: 'Card Genie Support',
+  cc: [SUPPORT_CC],
+  text: draft.text,
+  html: `<div style="font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; white-space: pre-wrap; font-size: 15px; line-height: 1.55;">${escapeHtml(draft.text).replace(/\n/g, '<br>')}</div>`,
+})
+
+export const prepareContactDraft = async (env, saved, note, { sendEmail }) => {
+  if (!saved?.id || !saved.replyToken) return null
+  const facts = await gatherShopperFacts(env, { ...note, user_id: note.userId, signed_in: note.signedIn })
+  const draft = await draftContactReply(env, note, facts)
+  await saveContactDraft(env, { id: saved.id, subject: draft.subject, text: draft.text })
+  await sendEmail({
+    env,
+    to: CONTACT_TO,
+    copy: buildDraftNoticeCopy({ note, draft, token: saved.replyToken }),
+  })
+  return draft
+}
+
+export const sendApprovedContactReply = async (env, note, { sendEmail }) => {
+  if (!note?.draft_text || !note?.email) {
+    throw new Error('That draft is not ready to send.')
+  }
+  if (note.sent_at) return { alreadySent: true }
+  await sendEmail({
+    env,
+    to: note.email,
+    copy: shopperReplyCopy({ subject: note.draft_subject || 'Your Card Genie message', text: note.draft_text }),
+  })
+  await markContactMessageSent(env, note.id)
+  return { alreadySent: false }
+}
+
+export const handleContactApprovalEmail = async (message, env, { sendEmail }) => {
+  const from = senderEmail(message.from)
+  if (!APPROVE_SENDERS.has(from)) {
+    message.setReject?.('Address not allowed')
+    return { ignored: true, reason: 'sender' }
+  }
+  const raw = await new Response(message.raw).text()
+  const text = textFromRawEmail(raw)
+  const token = extractReplyToken({
+    to: message.to,
+    subject: message.headers?.get?.('subject') || '',
+    text: `${text}\n${raw}`,
+  })
+  if (!token) return { ignored: true, reason: 'token' }
+  const note = await getContactMessageByToken(env, token)
+  if (!note) return { ignored: true, reason: 'missing' }
+  if (!isSendApproval(text)) {
+    await sendEmail({
+      env,
+      to: CONTACT_TO,
+      copy: {
+        subject: `Not sent: ${note.name}`,
+        text: `Nothing was sent to ${note.email}. Reply Send to the draft email if you want that reply to go out.`,
+        html: `<p>Nothing was sent to ${escapeHtml(note.email)}. Reply Send to the draft email if you want that reply to go out.</p>`,
+      },
+    })
+    return { ignored: true, reason: 'not-send' }
+  }
+  const result = await sendApprovedContactReply(env, note, { sendEmail })
+  await sendEmail({
+    env,
+    to: CONTACT_TO,
+    copy: {
+      subject: result.alreadySent ? `Already sent: ${note.name}` : `Sent: ${note.name}`,
+      text: result.alreadySent
+        ? `The reply to ${note.email} had already been sent.`
+        : `The reply was sent to ${note.email}, with ${SUPPORT_CC} copied.`,
+      html: `<p>${result.alreadySent ? 'The reply had already been sent.' : `The reply was sent to ${escapeHtml(note.email)}, with ${SUPPORT_CC} copied.`}</p>`,
+    },
+  })
+  return { sent: !result.alreadySent, alreadySent: result.alreadySent }
+}

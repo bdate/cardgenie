@@ -100,6 +100,7 @@ import { USAGE_KINDS, getAdminCosts, recordUsage, smsSegmentCount } from './cost
 import { buildReport, isLastDayOfMonth, pacificNow, weekStartDay } from './daily-report.js'
 import { loadCheckoutAbandon } from './checkout-abandon.js'
 import { listContactMessages, saveContactMessage } from './contact-messages.js'
+import { handleContactApprovalEmail, prepareContactDraft } from './contact-replies.js'
 import {
   deleteCoverThumb,
   ensureCoverThumbForRecord,
@@ -1911,10 +1912,15 @@ const sendSendGridEmailDelivery = async ({ env, to, copy, attachments = [] }) =>
   const bcc = (copy.bcc || []).filter(
     (email) => email && email.toLowerCase() !== String(to).toLowerCase(),
   )
+  const cc = (copy.cc || []).filter(
+    (email) => email && email.toLowerCase() !== String(to).toLowerCase()
+      && !bcc.some((blind) => blind.toLowerCase() === email.toLowerCase()),
+  )
   const payload = {
     personalizations: [
       {
         to: [{ email: to }],
+        ...(cc.length ? { cc: cc.map((email) => ({ email })) } : {}),
         ...(bcc.length ? { bcc: bcc.map((email) => ({ email })) } : {}),
         subject: copy.subject,
       },
@@ -1971,6 +1977,7 @@ const sendPostmarkEmailDelivery = async ({ env, to, copy, attachments = [] }) =>
   const payload = {
     From: copy.fromName ? `${copy.fromName} <${parseEmailSender(env.EMAIL_FROM).email}>` : env.EMAIL_FROM,
     To: to,
+    ...(copy.cc?.length ? { Cc: copy.cc.join(',') } : {}),
     ...(copy.bcc?.length ? { Bcc: copy.bcc.join(',') } : {}),
     ...(copy.replyTo ? { ReplyTo: copy.replyTo } : {}),
     Subject: copy.subject,
@@ -2104,7 +2111,7 @@ const bumpContactCounter = async (env, key, limit, ttlSeconds) => {
   return true
 }
 
-const handleContact = async (request, env) => {
+const handleContact = async (request, env, ctx) => {
   const body = (await readJson(request)) || {}
   const accepted = () => jsonResponse(request, env, { ok: true })
 
@@ -2174,21 +2181,30 @@ const handleContact = async (request, env) => {
     `,
   }
 
+  let saved = null
+  const note = {
+    name,
+    email,
+    topic,
+    message,
+    signedIn,
+    userId: session?.userId || '',
+    cardId: String(body.cardId || '').slice(0, 80),
+    page: String(body.page || '').slice(0, 300),
+    browser: (request.headers.get('User-Agent') || '').slice(0, 300),
+    country: request.cf?.country || '',
+  }
   try {
-    await saveContactMessage(env, {
-      name,
-      email,
-      topic,
-      message,
-      signedIn,
-      userId: session?.userId || '',
-      cardId: String(body.cardId || '').slice(0, 80),
-      page: String(body.page || '').slice(0, 300),
-      browser: (request.headers.get('User-Agent') || '').slice(0, 300),
-      country: request.cf?.country || '',
-    })
+    saved = await saveContactMessage(env, note)
   } catch (error) {
     console.error('contact save failed', error)
+  }
+  if (saved?.id) {
+    const draftWork = prepareContactDraft(env, saved, note, { sendEmail: sendEmailDelivery }).catch((error) => {
+      console.error('contact draft failed', error)
+    })
+    if (ctx?.waitUntil) ctx.waitUntil(draftWork)
+    else await draftWork
   }
   try {
     await sendEmailDelivery({ env, to: CONTACT_TO, copy })
@@ -10852,7 +10868,7 @@ const handleRequest = async (request, env, ctx) => {
   }
 
   if (request.method === 'POST' && url.pathname === '/api/contact') {
-    return handleContact(request, env)
+    return handleContact(request, env, ctx)
   }
 
   if (request.method === 'GET' && url.pathname === '/api/admin/contact-messages') {
@@ -11174,6 +11190,13 @@ export default {
   },
   async queue(batch, env) {
     await handleGenerateQueue(batch, env)
+  },
+  async email(message, env, ctx) {
+    ctx.waitUntil(
+      handleContactApprovalEmail(message, env, { sendEmail: sendEmailDelivery }).catch((error) => {
+        console.error('contact approval email failed', error)
+      }),
+    )
   },
   async scheduled(event, env, ctx) {
     if (event?.cron === SCHEDULED_SEND_CRON) {
