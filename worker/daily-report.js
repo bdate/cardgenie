@@ -2,6 +2,7 @@
 import { getAdminCosts } from './costs.js'
 import { ensurePartnerEvents } from './partner-traffic.js'
 import { REMINDER_PLAN_CENTS, REMINDER_PLAN_CREDITS, REMINDER_PLUS_CENTS } from './reminder-dates.js'
+import { loadCheckoutAbandon } from './checkout-abandon.js'
 
 const TIME_ZONE = 'America/Los_Angeles'
 const WELCOME_EXPERIMENT = 'welcome-v3'
@@ -391,6 +392,19 @@ export const buildReport = async (env, { kind = 'daily', startDay, endDay }) => 
     ['Birthday Reminders', bremLine.replace(/^Birthday Reminders: /, '')],
     ['Purchases reported to Google Ads', `${Number(ads.n || 0)} (${money(Number(ads.cents || 0) / 100)})`],
   ]
+  try {
+    const checkout = await loadCheckoutAbandon(env, { period: { startDay, endDay } })
+    if (checkout?.period) {
+      const unpaid = checkout.period.unpaid
+      const open = checkout.period.open
+      highlights.push([
+        'Went to Stripe, no purchase',
+        open ? `${unpaid} (${open} still on the Stripe page)` : String(unpaid),
+      ])
+    }
+  } catch (error) {
+    console.error('daily report checkout abandon failed', error)
+  }
   if (costs) {
     highlights.push(['Estimated costs', `${money(costs.cost)} · net ${money(costs.net)}`])
   }

@@ -14297,6 +14297,17 @@ function App() {
                 </div>
                 <div>
                   <span>
+                    Left Stripe unpaid {adminMetricsPeriodLabel}
+                    <small>
+                      {' '}
+                      · Total {adminMetrics.totals?.checkoutUnpaid ?? 0}
+                      {adminMetrics.totals?.checkoutOpen ? ` · Still open ${adminMetrics.totals.checkoutOpen}` : ''}
+                    </small>
+                  </span>
+                  <strong>{adminPeriodStats.checkoutUnpaid ?? 0}</strong>
+                </div>
+                <div>
+                  <span>
                     Failed sends
                     <small> · All time</small>
                   </span>

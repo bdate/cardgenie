@@ -98,6 +98,7 @@ import {
 } from './account-db.js'
 import { USAGE_KINDS, getAdminCosts, recordUsage, smsSegmentCount } from './costs.js'
 import { buildReport, isLastDayOfMonth, pacificNow, weekStartDay } from './daily-report.js'
+import { loadCheckoutAbandon } from './checkout-abandon.js'
 import {
   deleteCoverThumb,
   ensureCoverThumbForRecord,
@@ -6092,7 +6093,36 @@ const handleGetAdminMetrics = async (request, env) => {
   let welcomeExperiment = []
   try { welcomeExperiment = await landingReport(env) }
   catch (error) { console.error('Unable to load welcome experiment.', error) }
-  return jsonResponse(request, env, { ok: true, ...metrics, welcomeExperiment })
+  let checkoutAbandon = null
+  try {
+    checkoutAbandon = await loadCheckoutAbandon(env, {
+      period: { startDay: metrics.rangeStart, endDay: metrics.rangeEnd },
+      today: { startDay: metrics.today, endDay: metrics.today },
+    })
+  } catch (error) {
+    console.error('Unable to count unfinished Stripe checkouts.', error)
+  }
+  if (checkoutAbandon) {
+    metrics.totals = {
+      ...metrics.totals,
+      checkoutStarted: checkoutAbandon.totals.started,
+      checkoutPaid: checkoutAbandon.totals.paid,
+      checkoutUnpaid: checkoutAbandon.totals.unpaid,
+      checkoutOpen: checkoutAbandon.totals.open,
+      checkoutLeft: checkoutAbandon.totals.left,
+    }
+    metrics.periodStats = {
+      ...metrics.periodStats,
+      checkoutUnpaid: checkoutAbandon.period?.unpaid ?? 0,
+      checkoutOpen: checkoutAbandon.period?.open ?? 0,
+    }
+    metrics.todayStats = {
+      ...metrics.todayStats,
+      checkoutUnpaid: checkoutAbandon.today?.unpaid ?? 0,
+      checkoutOpen: checkoutAbandon.today?.open ?? 0,
+    }
+  }
+  return jsonResponse(request, env, { ok: true, ...metrics, welcomeExperiment, checkoutAbandon })
 }
 
 const handleGetAdminCosts = async (request, env) => {
