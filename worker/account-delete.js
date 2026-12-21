@@ -1,5 +1,6 @@
 import { deleteAsset } from './assets.js'
 import { deletedUserKey, isEmailLoginKey } from './account-db.js'
+import { deleteContactMessagesForUser } from './contact-messages.js'
 import { planIsActive } from './reminder-dates.js'
 
 export { deletedUserKey }
@@ -88,6 +89,11 @@ export const deleteUserAccount = async (env, user) => {
     'UPDATE testimonials SET user_id = NULL, phone_e164 = NULL, name = NULL WHERE user_id = ?',
   ]
   for (const sql of clears) await run(db, sql, userId)
+  try {
+    await deleteContactMessagesForUser(db, { userId, email: user.email })
+  } catch (error) {
+    if (!missingTable(error)) throw error
+  }
   await db.prepare('DELETE FROM users WHERE id = ?').bind(userId).run()
 
   if (env.CARD_STORE) {

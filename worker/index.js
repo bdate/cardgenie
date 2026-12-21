@@ -99,6 +99,7 @@ import {
 import { USAGE_KINDS, getAdminCosts, recordUsage, smsSegmentCount } from './costs.js'
 import { buildReport, isLastDayOfMonth, pacificNow, weekStartDay } from './daily-report.js'
 import { loadCheckoutAbandon } from './checkout-abandon.js'
+import { listContactMessages, saveContactMessage } from './contact-messages.js'
 import {
   deleteCoverThumb,
   ensureCoverThumbForRecord,
@@ -2174,12 +2175,44 @@ const handleContact = async (request, env) => {
   }
 
   try {
+    await saveContactMessage(env, {
+      name,
+      email,
+      topic,
+      message,
+      signedIn,
+      userId: session?.userId || '',
+      cardId: String(body.cardId || '').slice(0, 80),
+      page: String(body.page || '').slice(0, 300),
+      browser: (request.headers.get('User-Agent') || '').slice(0, 300),
+      country: request.cf?.country || '',
+    })
+  } catch (error) {
+    console.error('contact save failed', error)
+  }
+  try {
     await sendEmailDelivery({ env, to: CONTACT_TO, copy })
   } catch (error) {
     console.error('contact send failed', error)
     return jsonResponse(request, env, { error: 'We couldn’t send that just now. Please try again in a minute.' }, 502)
   }
   return accepted()
+}
+
+const handleAdminContactMessages = async (request, env) => {
+  const denied = await requireAdminAccess(request, env)
+  if (denied) return denied
+  if (!accountDbReady(env)) {
+    return jsonResponse(request, env, { error: 'Account storage is not configured.' }, 500)
+  }
+  const url = new URL(request.url)
+  try {
+    const messages = await listContactMessages(env, { limit: url.searchParams.get('limit') })
+    return jsonResponse(request, env, { ok: true, messages })
+  } catch (error) {
+    console.error('Unable to load contact messages.', error)
+    return jsonResponse(request, env, { error: 'Unable to load contact messages.' }, 500)
+  }
 }
 
 const handleAdminDeploySummary = async (request, env) => {
@@ -10820,6 +10853,10 @@ const handleRequest = async (request, env, ctx) => {
 
   if (request.method === 'POST' && url.pathname === '/api/contact') {
     return handleContact(request, env)
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/admin/contact-messages') {
+    return handleAdminContactMessages(request, env)
   }
 
   if (request.method === 'POST' && url.pathname === '/api/admin/deploy-summary') {
