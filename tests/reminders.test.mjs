@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { monthDaysDue, sendingIds } from '../worker/reminder-dates.js'
+import { monthDaysDue, reminderUpgradeQuote, sendingIds } from '../worker/reminder-dates.js'
 import { buildReminderEmail, samplesForOccasion } from '../worker/reminder-email.js'
-import { activateReminderPlan, addReminder, collectDueReminders, createMemoryReminderDb, importReminders, performReminderAction, saveReminderSettings, updateReminder } from '../worker/reminders.js'
+import { activateReminderPlan, addReminder, collectDueReminders, createMemoryReminderDb, dropReminderUpgrade, importReminders, performReminderAction, saveReminderSettings, updateReminder, upgradeReminderPlan } from '../worker/reminders.js'
 import { existsSync } from 'node:fs'
 
 test('February 29 is reminded on February 28 in a common year', () => {
@@ -202,4 +202,45 @@ test('a paid reminder email says the plan includes credits to send the card', as
   const opened = await performReminderAction(db, 'user-8', 'open', { id: (await db.listReminders('user-8'))[0].id })
   assert.equal(opened.body.email, 'mindy@example.com')
   assert.equal(opened.body.phone, '')
+})
+
+test('a $10 upgrade credits whole months and rounds a partial month in the shopper’s favor', () => {
+  const now = Date.parse('2026-12-21T20:00:00Z')
+  const until = '2027-12-21T20:00:00.000Z'
+  const fresh = reminderUpgradeQuote({
+    planUntil: until,
+    planLimit: 100,
+    paidAt: '2026-12-10T20:00:00.000Z',
+    now,
+  })
+  assert.equal(fresh.monthsUsed, 0)
+  assert.equal(fresh.remainingMonths, 12)
+  assert.equal(fresh.cents, 1400)
+
+  const halfway = reminderUpgradeQuote({
+    planUntil: '2027-10-06T20:00:00.000Z',
+    planLimit: 100,
+    paidAt: '2026-10-06T20:00:00.000Z',
+    now,
+  })
+  assert.equal(halfway.monthsUsed, 2)
+  assert.equal(halfway.remainingMonths, 10)
+  assert.equal(halfway.creditCents, Math.ceil(1000 * 10 / 12))
+  assert.equal(halfway.cents, 2400 - halfway.creditCents)
+
+  assert.equal(reminderUpgradeQuote({ planUntil: until, planLimit: 500, paidAt: '2026-12-10T20:00:00.000Z', now }), null)
+})
+
+test('an upgrade raises the date limit and keeps the same end date', async () => {
+  const db = createMemoryReminderDb()
+  const until = await activateReminderPlan(db, 'user-9', 'pi_ten', 100)
+  const kept = await upgradeReminderPlan(db, 'user-9')
+  const state = await performReminderAction(db, 'user-9', 'list', {})
+  assert.equal(kept, until)
+  assert.equal(state.body.limit, 500)
+  assert.equal(state.body.planUntil, until)
+  await dropReminderUpgrade(db, 'user-9')
+  const dropped = await performReminderAction(db, 'user-9', 'list', {})
+  assert.equal(dropped.body.limit, 100)
+  assert.equal(dropped.body.planUntil, until)
 })

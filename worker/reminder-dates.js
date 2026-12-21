@@ -30,6 +30,50 @@ export const planIsActive = (planUntil, now = Date.now()) => {
 
 export const reminderPlanById = (id) => REMINDER_PLANS[String(id || '')] || null
 
+export const PLAN_MONTHS = 12
+
+const addUtcMonths = (ms, count) => {
+  const date = new Date(ms)
+  const day = date.getUTCDate()
+  const shifted = new Date(Date.UTC(
+    date.getUTCFullYear(),
+    date.getUTCMonth() + count,
+    1,
+    date.getUTCHours(),
+    date.getUTCMinutes(),
+    date.getUTCSeconds(),
+    date.getUTCMilliseconds(),
+  ))
+  const lastDay = new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, 0)).getUTCDate()
+  shifted.setUTCDate(Math.min(day, lastDay))
+  return shifted.getTime()
+}
+
+export const completePlanMonths = (startMs, nowMs) => {
+  if (!Number.isFinite(startMs) || nowMs < startMs) return 0
+  let used = 0
+  while (used < PLAN_MONTHS && addUtcMonths(startMs, used + 1) <= nowMs) used += 1
+  return used
+}
+
+export const reminderUpgradeQuote = ({ planUntil, planLimit, paidAt, now = Date.now() } = {}) => {
+  if (!planIsActive(planUntil, now)) return null
+  if (Number(planLimit) === PLUS_REMINDER_LIMIT) return null
+  const until = Date.parse(String(planUntil || ''))
+  const paid = Date.parse(String(paidAt || ''))
+  const start = Number.isFinite(paid) ? paid : addUtcMonths(until, -PLAN_MONTHS)
+  const monthsUsed = completePlanMonths(start, now)
+  const remainingMonths = Math.max(0, PLAN_MONTHS - monthsUsed)
+  const creditCents = Math.ceil(REMINDER_PLAN_CENTS * remainingMonths / PLAN_MONTHS)
+  return {
+    cents: REMINDER_PLUS_CENTS - creditCents,
+    creditCents,
+    monthsUsed,
+    remainingMonths,
+    planUntil,
+  }
+}
+
 export const storageLimit = (planUntil, planLimit, now) => {
   if (!planIsActive(planUntil, now)) return FREE_REMINDER_LIMIT
   return Number(planLimit) === PLUS_REMINDER_LIMIT ? PLUS_REMINDER_LIMIT : PAID_REMINDER_LIMIT

@@ -17,6 +17,13 @@ type Settings = {
   timeZone: string
   emailOptOut: boolean
 }
+type UpgradeQuote = {
+  cents: number
+  creditCents: number
+  monthsUsed: number
+  remainingMonths: number
+  planUntil: string
+}
 type State = {
   settings: Settings
   planActive: boolean
@@ -24,9 +31,19 @@ type State = {
   limit: number
   reminders: Reminder[]
   accountEmail?: string
+  upgrade?: UpgradeQuote | null
   added?: number
   already?: number
   leftOut?: number
+}
+
+const money = (cents: number) => `$${(Math.max(0, cents) / 100).toFixed(2).replace(/\.00$/, '')}`
+
+const upgradeCreditLine = (upgrade: UpgradeQuote) => {
+  if (upgrade.remainingMonths >= 12) return 'the $10 is credited in full'
+  if (upgrade.remainingMonths === 1) return 'credit for 1 month left'
+  if (upgrade.remainingMonths === 0) return 'no months left to credit'
+  return `credit for ${upgrade.remainingMonths} months left`
 }
 
 const zones = [
@@ -168,8 +185,15 @@ export default function RemindersPanel({
           const check = await response.json().catch(() => ({}))
           const body = await load()
           if (gone) return
-          if (check?.payment?.status === 'paid' && (check.planActive || body.planActive)) {
-            setNotice('paid')
+          const wanted = sessionStorage.getItem('cardGenieReminderPlan')
+          const planReady = wanted === '500' || wanted === 'upgrade'
+            ? body.planActive && body.limit === 500
+            : wanted === '100'
+              ? body.planActive && body.limit >= 100
+              : Boolean(check.planActive || body.planActive)
+          if (check?.payment?.status === 'paid' && planReady) {
+            setNotice(wanted === 'upgrade' ? 'upgraded' : 'paid')
+            sessionStorage.removeItem('cardGenieReminderPlan')
             clearPaidReturnParams()
             return
           }
@@ -182,7 +206,10 @@ export default function RemindersPanel({
       try {
         const body = await load()
         if (gone) return
-        setNotice(body.planActive ? 'paid' : 'paid-missing')
+        const wanted = sessionStorage.getItem('cardGenieReminderPlan')
+        const planReady = wanted === '500' || wanted === 'upgrade' ? body.planActive && body.limit === 500 : body.planActive
+        sessionStorage.removeItem('cardGenieReminderPlan')
+        setNotice(planReady ? (wanted === 'upgrade' ? 'upgraded' : 'paid') : 'paid-missing')
       } catch {
         if (!gone) setNotice('paid-missing')
       }
@@ -325,18 +352,33 @@ export default function RemindersPanel({
         </article>
         <article className="reminders-plan-column is-yearly is-plus">
           <h3>500 dates</h3>
-          <p className="reminders-plan-price">
-            $24 per year
-            <span className="reminders-plan-month">$2 a month</span>
-          </p>
+          {state?.upgrade ? (
+            <p className="reminders-plan-price">
+              {money(state.upgrade.cents)} to upgrade
+              <span className="reminders-plan-month">{upgradeCreditLine(state.upgrade)}</span>
+            </p>
+          ) : (
+            <p className="reminders-plan-price">
+              $24 per year
+              <span className="reminders-plan-month">$2 a month</span>
+            </p>
+          )}
           <ul>
             <li><span aria-hidden="true">✓</span> Email reminders for 500 dates</li>
             <li><span aria-hidden="true">✓</span> Cellphone reminders, one day</li>
-            <li><span aria-hidden="true">✓</span> 5 credits to send a card</li>
+            <li><span aria-hidden="true">✓</span> {state?.upgrade ? 'This year’s 5 credits stay' : '5 credits to send a card'}</li>
             <li><span aria-hidden="true">✓</span> Every date stays saved</li>
           </ul>
           {state?.planActive && state.limit === 500 ? (
             <p className="reminders-plan-note">{planDate ? `This plan is on through ${planDate}.` : 'This plan is on.'}</p>
+          ) : state?.upgrade ? (
+            <>
+              <p className="reminders-plan-note">
+                Your end date stays the same.
+                <span className="reminders-plan-line">You can turn on more dates after this.</span>
+              </p>
+              <button className="primary-button" type="button" disabled={Boolean(busy) || !state} onClick={() => void startPlan('500')}>{busy === 'Checkout' ? 'Opening checkout…' : 'Upgrade to 500 dates'}</button>
+            </>
           ) : (
             <button className="primary-button" type="button" disabled={Boolean(busy) || !state} onClick={() => void startPlan('500')}>{busy === 'Checkout' ? 'Opening checkout…' : 'Get this plan'}</button>
           )}
@@ -354,6 +396,11 @@ export default function RemindersPanel({
     {error && <p className="field-notice" role="alert">{error}</p>}
     {notice === 'checking' ? (
       <p className="reminders-notice" role="status">Checking that your payment went through…</p>
+    ) : notice === 'upgraded' ? (
+      <p className="reminders-notice" role="status">
+        Upgrade received.
+        <span className="reminders-plan-line">This year now covers 500 dates.</span>
+      </p>
     ) : notice === 'paid' ? (
       <p className="reminders-notice" role="status">
         Payment received.
@@ -449,6 +496,16 @@ export default function RemindersPanel({
           </div>
         )}
         {planDate && <p className="reminders-plan-status">The yearly plan is on through {planDate}. If it lapses, every date stays saved, texts stop, and email continues for the first 25 that are still on.</p>}
+        {state.planActive && state.limit === 100 && state.upgrade && (
+          <div className="reminders-group reminders-plan-offer">
+            <h3>Need more dates?</h3>
+            <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>Upgrade to 500 dates</button>
+            <p className="reminders-plan-note">
+              {money(state.upgrade.cents)} now.
+              <span className="reminders-plan-line">{upgradeCreditLine(state.upgrade)}. The end date stays the same.</span>
+            </p>
+          </div>
+        )}
       </div>
 
       <form className="reminders-add" onSubmit={(event) => {
@@ -608,6 +665,8 @@ export default function RemindersPanel({
       })
       const body = await response.json().catch(() => ({}))
       if (!response.ok || !body.url) throw new Error(body.error || 'Checkout is not available yet.')
+      sessionStorage.setItem('cardGenieReminderPlan', plan)
+      if (plan === '500' && state?.upgrade) sessionStorage.setItem('cardGenieReminderPlan', 'upgrade')
       window.location.assign(body.url)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Checkout is not available yet.')

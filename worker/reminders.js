@@ -534,6 +534,21 @@ export const importReminders = async (db, userId, rawItems) => {
   return { ...(await getReminderState(db, userId)), added, already, leftOut: 0 }
 }
 
+export const upgradeReminderPlan = async (db, userId) => {
+  const { settings } = await loadOwned(db, userId)
+  settings.planLimit = PLUS_REMINDER_LIMIT
+  await db.saveSettings(userId, settings)
+  return settings.planUntil
+}
+
+export const dropReminderUpgrade = async (db, userId) => {
+  if (!userId) return
+  const { settings } = await loadOwned(db, userId)
+  if (Number(settings.planLimit) !== PLUS_REMINDER_LIMIT) return
+  settings.planLimit = PAID_REMINDER_LIMIT
+  await db.saveSettings(userId, settings)
+}
+
 export const activateReminderPlan = async (db, userId, paymentIntent, planLimit = PAID_REMINDER_LIMIT) => {
   const { settings } = await loadOwned(db, userId)
   const start = Math.max(Date.now(), Date.parse(settings.planUntil || '') || 0)

@@ -3,12 +3,14 @@ import { recordPartnerEvent } from './partner-traffic.js'
 import {
   activateReminderPlan,
   createD1ReminderDb,
+  dropReminderUpgrade,
   endReminderPlan,
   lockDueReminders,
   performReminderAction,
   saveReminderSettings,
+  upgradeReminderPlan,
 } from './reminders.js'
-import { reminderPlanById } from './reminder-dates.js'
+import { reminderPlanById, reminderUpgradeQuote, storageLimit } from './reminder-dates.js'
 import {
   UNSENT_FOLLOWUP_BATCH,
   UNSENT_FOLLOWUP_OPTOUT_PREFIX,
@@ -4809,8 +4811,11 @@ const handleBillingReturnCheck = async (request, env) => {
   await ensureAccountUser(env, { userId: session.userId, phoneE164: session.phoneE164 })
   const account = await getAccountForSession(env, session.userId)
   let planActive = false
+  let planLimit = 25
   try {
     planActive = Boolean(await accountPlanUntil(env.ACCOUNT_DB, session.userId))
+    const settings = await env.ACCOUNT_DB.prepare(`SELECT plan_until, plan_limit FROM reminder_settings WHERE user_id = ?`).bind(session.userId).first()
+    planLimit = storageLimit(settings?.plan_until, settings?.plan_limit)
   } catch (error) {
     console.error('Unable to check the reminder plan after payment.', error)
   }
@@ -4848,6 +4853,7 @@ const handleBillingReturnCheck = async (request, env) => {
     },
     creditBalance: account?.creditBalance ?? null,
     planActive,
+    planLimit,
     card,
   })
 }
@@ -5190,14 +5196,35 @@ const handleReminderAction = async (request, env, action) => {
     const joined = await performReminderAction(db, linked.userId, 'list', {})
     if (joined.status === 200 && joined.body && typeof joined.body === 'object') {
       joined.body.accountEmail = String(linked.user?.email || '')
+      joined.body.upgrade = await reminderUpgradeForUser(env, linked.userId)
     }
     return jsonResponse(request, env, joined.body, joined.status)
   }
   if (result.status === 200 && result.body && typeof result.body === 'object') {
     const user = await env.ACCOUNT_DB.prepare(`SELECT email FROM users WHERE id = ?`).bind(linked.userId).first()
     result.body.accountEmail = String(user?.email || '')
+    result.body.upgrade = await reminderUpgradeForUser(env, linked.userId)
   }
   return jsonResponse(request, env, result.body, result.status)
+}
+
+const reminderUpgradeForUser = async (env, userId) => {
+  if (!env.ACCOUNT_DB || !userId) return null
+  const db = await remindersDatabase(env)
+  const settings = await db.getSettings(userId)
+  if (!settings) return null
+  let paidAt = ''
+  if (settings.planPaymentIntent) {
+    const payment = await env.ACCOUNT_DB.prepare(
+      `SELECT paid_at, created_at FROM payments WHERE stripe_payment_intent_id = ?`,
+    ).bind(settings.planPaymentIntent).first()
+    paidAt = payment?.paid_at || payment?.created_at || ''
+  }
+  return reminderUpgradeQuote({
+    planUntil: settings.planUntil,
+    planLimit: storageLimit(settings.planUntil, settings.planLimit) === 25 ? 25 : (Number(settings.planLimit) === 500 ? 500 : 100),
+    paidAt,
+  })
 }
 
 const handleReminderCheckout = async (request, env) => {
@@ -5210,6 +5237,8 @@ const handleReminderCheckout = async (request, env) => {
   if (!plan) return jsonResponse(request, env, { error: 'Choose a yearly plan.' }, 400)
   const appUrl = getCheckoutReturnBaseUrl(request, env)
   const planName = plan.limit === 500 ? '500 dates' : '100 dates'
+  const upgrade = plan.limit === 500 ? await reminderUpgradeForUser(env, session.userId) : null
+  const chargeCents = upgrade?.cents || plan.cents
   try {
     const checkoutSession = await stripe.checkout.sessions.create({
       mode: 'payment',
@@ -5217,10 +5246,12 @@ const handleReminderCheckout = async (request, env) => {
         quantity: 1,
         price_data: {
           currency: 'usd',
-          unit_amount: plan.cents,
+          unit_amount: chargeCents,
           product_data: {
-            name: `Card Genie reminders for a year, ${planName}`,
-            description: `Up to ${plan.limit} dates, cellphone reminders, and 5 credits. Billed once per year.`,
+            name: upgrade ? 'Card Genie reminders, upgrade to 500 dates' : `Card Genie reminders for a year, ${planName}`,
+            description: upgrade
+              ? `Raises this year's plan to 500 dates. The end date stays the same.`
+              : `Up to ${plan.limit} dates, cellphone reminders, and 5 credits. Billed once per year.`,
           },
         },
       }],
@@ -5231,6 +5262,7 @@ const handleReminderCheckout = async (request, env) => {
         kind: 'reminder_plan',
         userId: session.userId,
         plan: plan.id,
+        ...(upgrade ? { upgrade: '1' } : {}),
         ...(body.partner === 'reminder' ? { partner: 'reminder' } : {}),
       },
     })
@@ -5269,6 +5301,7 @@ const grantReminderPlan = async (env, checkoutSession) => {
   if (paymentIntent) {
     const existing = await env.ACCOUNT_DB.prepare(`SELECT id FROM payments WHERE stripe_payment_intent_id = ?`).bind(paymentIntent).first()
     if (existing) {
+      if (checkoutSession?.metadata?.upgrade === '1') return
       const granted = await env.ACCOUNT_DB.prepare(`SELECT id FROM credit_events WHERE payment_id = ?`).bind(existing.id).first()
       if (!granted) {
         await applyCreditChange(env, {
@@ -5284,21 +5317,26 @@ const grantReminderPlan = async (env, checkoutSession) => {
       return
     }
   }
-  await activateReminderPlan(db, userId, paymentIntent, plan.limit)
+  const upgrade = checkoutSession?.metadata?.upgrade === '1'
+  if (upgrade) await upgradeReminderPlan(db, userId)
+  else await activateReminderPlan(db, userId, paymentIntent, plan.limit)
   if (!paymentIntent) return
   const paymentId = crypto.randomUUID()
   const stamp = new Date().toISOString()
+  const paidCents = Math.max(0, Math.floor(Number(checkoutSession?.amount_total) || (upgrade ? 0 : plan.cents)))
+  const credits = upgrade ? 0 : plan.credits
   await env.ACCOUNT_DB.prepare(
     `INSERT INTO payments (
       id, user_id, created_at, paid_at, status, credits_purchased, amount_cents, currency, stripe_checkout_id, stripe_payment_intent_id
     ) VALUES (?, ?, ?, ?, 'paid', ?, ?, 'usd', ?, ?)`,
-  ).bind(paymentId, userId, stamp, stamp, plan.credits, plan.cents, checkoutSession.id, paymentIntent).run()
+  ).bind(paymentId, userId, stamp, stamp, credits, paidCents, checkoutSession.id, paymentIntent).run()
+  if (!credits) return
   await applyCreditChange(env, {
     userId,
-    delta: plan.credits,
+    delta: credits,
     kind: 'purchase',
     reason: 'stripe_purchase',
-    amountPaidCents: plan.cents,
+    amountPaidCents: paidCents,
     paymentId,
     note: `Yearly reminder plan, ${plan.limit} dates`,
   })
@@ -5318,9 +5356,16 @@ const handleReminderUnsubscribe = async (request, env) => {
 
 const endRefundedReminderPlan = async (env, paymentIntentId) => {
   if (!env.ACCOUNT_DB || !paymentIntentId) return
-  const payment = await env.ACCOUNT_DB.prepare(`SELECT status FROM payments WHERE stripe_payment_intent_id = ?`).bind(paymentIntentId).first()
+  const payment = await env.ACCOUNT_DB.prepare(
+    `SELECT status, user_id, credits_purchased, amount_cents FROM payments WHERE stripe_payment_intent_id = ?`,
+  ).bind(paymentIntentId).first()
   if (payment?.status !== 'refunded') return
-  await endReminderPlan(await remindersDatabase(env), paymentIntentId)
+  const db = await remindersDatabase(env)
+  if (Number(payment.credits_purchased) === 0 && Number(payment.amount_cents) > 0 && Number(payment.amount_cents) < 2400) {
+    await dropReminderUpgrade(db, payment.user_id)
+    return
+  }
+  await endReminderPlan(db, paymentIntentId)
 }
 
 const handleReminderStop = async (request, env) => {
