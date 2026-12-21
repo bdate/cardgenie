@@ -2879,6 +2879,23 @@ const validateEmailAddress = (email: string) => {
 
 const getPhoneDigits = (phoneNumber: string) => phoneNumber.replace(/\D/g, '')
 
+const todayReminderNotes = (report: {
+  aboutToday: number
+  aboutTomorrow: number
+  aboutLater: number
+  withCardEmail: number
+  cardAlreadySent: number
+  texts: number
+}) =>
+  [
+    report.aboutToday ? `${report.aboutToday} about today` : '',
+    report.aboutTomorrow ? `${report.aboutTomorrow} about tomorrow` : '',
+    report.aboutLater ? `${report.aboutLater} a week ahead` : '',
+    report.withCardEmail ? `${report.withCardEmail} with an email saved for a card` : '',
+    report.cardAlreadySent ? `${report.cardAlreadySent} already sent a card` : '',
+    report.texts ? `${report.texts} text${report.texts === 1 ? '' : 's'} also went out` : '',
+  ].filter(Boolean)
+
 const formatPhoneNumberDisplay = (phoneNumber: string) => {
   const digits = getPhoneDigits(phoneNumber)
   const national =
@@ -3407,7 +3424,7 @@ function App() {
   const [showCreditDetails, setShowCreditDetails] = useState(false)
   const [showAccountPage, setShowAccountPage] = useState(false)
   const [adminView, setAdminView] = useState<
-    'analytics' | 'reviews' | 'history' | 'gallery' | 'shoppers' | 'artists' | null
+    'analytics' | 'reviews' | 'history' | 'gallery' | 'shoppers' | 'artists' | 'reminders' | null
   >(null)
   const [artistPayouts, setArtistPayouts] = useState<ArtistPayoutReport | null>(null)
   const [artistPayoutQuarter, setArtistPayoutQuarter] = useState('')
@@ -3799,6 +3816,29 @@ function App() {
   const [adminMetricsPeriod, setAdminMetricsPeriod] = useState<'today' | '7d' | '30d' | 'ytd'>('7d')
   const [isLoadingAdminMetrics, setIsLoadingAdminMetrics] = useState(false)
   const [adminMetricsError, setAdminMetricsError] = useState('')
+  const [todayReminders, setTodayReminders] = useState<{
+    day: string
+    emails: number
+    texts: number
+    accounts: number
+    aboutToday: number
+    aboutTomorrow: number
+    aboutLater: number
+    withCardEmail: number
+    cardAlreadySent: number
+    items: Array<{
+      id: string
+      sentLabel: string
+      to: string
+      accountName: string
+      phone: string
+      subject: string
+      preview: string
+      facts: string[]
+    }>
+  } | null>(null)
+  const [isLoadingTodayReminders, setIsLoadingTodayReminders] = useState(false)
+  const [todayRemindersError, setTodayRemindersError] = useState('')
   const [isBackfillingThumbs, setIsBackfillingThumbs] = useState(false)
   const [thumbBackfillNotice, setThumbBackfillNotice] = useState('')
   const [pendingReviews, setPendingReviews] = useState<AdminReview[]>([])
@@ -8783,6 +8823,34 @@ function App() {
     void loadAccountHistory(accountSession.token)
   }, [onAccountPath, accountSession?.token])
 
+  const loadTodayReminders = async (token: string) => {
+    setIsLoadingTodayReminders(true)
+    setTodayRemindersError('')
+    try {
+      const response = await fetch(apiUrl('/api/admin/reminders/today'), {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const data = await getApiJson(response, 'Unable to load today’s reminders.')
+      if (!response.ok) {
+        throw new Error(data.error || 'Unable to load today’s reminders.')
+      }
+      setTodayReminders(data)
+    } catch (caughtError) {
+      setTodayRemindersError(caughtError instanceof Error ? caughtError.message : 'Unable to load today’s reminders.')
+    } finally {
+      setIsLoadingTodayReminders(false)
+    }
+  }
+
+  const openTodayReminders = async () => {
+    if (!accountSession?.token || !isAdmin) return
+    setShowAccountPage(false)
+    setAdminView('reminders')
+    setShowCreditMenu(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    await loadTodayReminders(accountSession.token)
+  }
+
   const openAdminAnalytics = async () => {
     if (!accountSession?.token || !isAdmin) {
       return
@@ -12030,6 +12098,10 @@ function App() {
       if (!response.ok) {
         throw new Error(data.error || 'Unable to send a sign-in code.')
       }
+      if (data.token) {
+        await completeAccountSignIn(data, validated.value)
+        return
+      }
 
       const sentTo = signingInWithEmail
         ? String(data.email || validated.value)
@@ -12110,11 +12182,26 @@ function App() {
         throw new Error(data.error || 'Unable to confirm that code.')
       }
 
+      await completeAccountSignIn(data, validated.value)
+    } catch (caughtError) {
+      const message = caughtError instanceof Error ? caughtError.message : 'Unable to confirm that code.'
+      if (showAccountPage) {
+        setAccountHistoryError(message)
+      } else {
+        setDeliveryNotice(message)
+      }
+    } finally {
+      setIsVerifyingAccountCode(false)
+      clearActionFeedback()
+    }
+  }
+
+  const completeAccountSignIn = async (data: { [key: string]: unknown }, validatedValue: string) => {
       const token = String(data.token)
       const signingInFromAccount = showAccountPage
       const preferredName = String(data.preferredName || '').trim()
-      const signedInPhone = String(data.phoneE164 || (signingInWithEmail ? '' : validated.value))
-      const signedInEmail = String(data.email || (signingInWithEmail ? validated.value : ''))
+      const signedInPhone = String(data.phoneE164 || (signingInWithEmail ? '' : validatedValue))
+      const signedInEmail = String(data.email || (signingInWithEmail ? validatedValue : ''))
       saveAccountSession({
         token,
         phoneE164: signedInPhone.startsWith('email:') ? '' : signedInPhone,
@@ -12176,7 +12263,7 @@ function App() {
         try {
           const dismissed =
             window.localStorage.getItem(
-              preferredNamePromptStorageKey(String(data.phoneE164 || data.email || validated.value)),
+              preferredNamePromptStorageKey(String(data.phoneE164 || data.email || validatedValue)),
             ) === '1'
           if (!dismissed) {
             setPreferredNamePromptDraft('')
@@ -12189,17 +12276,6 @@ function App() {
       } else {
         setShowPreferredNamePrompt(false)
       }
-    } catch (caughtError) {
-      const message = caughtError instanceof Error ? caughtError.message : 'Unable to confirm that code.'
-      if (showAccountPage) {
-        setAccountHistoryError(message)
-      } else {
-        setDeliveryNotice(message)
-      }
-    } finally {
-      setIsVerifyingAccountCode(false)
-      clearActionFeedback()
-    }
   }
 
   const updateDeliveryDestination = (index: number, value: string) => {
@@ -14145,6 +14221,9 @@ function App() {
               <p>Today and all-time site activity, revenue, and estimated costs.</p>
             </div>
             <div className="admin-page-actions">
+              <button className="text-action-link" type="button" onClick={() => void openTodayReminders()}>
+                Today's Reminders
+              </button>
               <button
                 className="text-action-link"
                 type="button"
@@ -14540,6 +14619,73 @@ function App() {
               </>
             )}
           </div>
+        </section>
+      )}
+
+      {adminView === 'reminders' && isAdmin && !isRecipientView && (
+        <section className="account-page admin-page" aria-label="Today's reminders">
+          <div className="panel-heading">
+            <div>
+              <h2>Today's Reminders</h2>
+              <p>
+                {todayReminders
+                  ? `Reminder emails sent ${todayReminders.day} (Pacific).`
+                  : 'Reminder emails sent today (Pacific).'}
+              </p>
+            </div>
+            <div className="admin-page-actions">
+              <button
+                className="text-action-link"
+                type="button"
+                disabled={isLoadingTodayReminders || !accountSession?.token}
+                aria-busy={isLoadingTodayReminders}
+                onClick={() => accountSession?.token && void loadTodayReminders(accountSession.token)}
+              >
+                {isLoadingTodayReminders ? 'Refreshing...' : 'Refresh'}
+              </button>
+              <button className="text-action-link" type="button" onClick={() => void openAdminAnalytics()}>
+                Analytics
+              </button>
+              <button className="secondary-button account-back" type="button" onClick={closeAdminView}>
+                Back to account
+              </button>
+            </div>
+          </div>
+          {todayRemindersError && <div className="field-notice">{todayRemindersError}</div>}
+          {isLoadingTodayReminders && !todayReminders && <p>Loading today’s reminders...</p>}
+          {todayReminders && (
+            <div className="account-block">
+              <p className="admin-analytics-note">
+                {todayReminders.emails
+                  ? `${todayReminders.emails} reminder email${todayReminders.emails === 1 ? '' : 's'} went to ${todayReminders.accounts} account${todayReminders.accounts === 1 ? '' : 's'}.`
+                  : 'No reminder emails have gone out yet today.'}
+                {todayReminderNotes(todayReminders).length > 0 && (
+                  <span className="admin-reminder-extra">{todayReminderNotes(todayReminders).join(' · ')}</span>
+                )}
+              </p>
+              {todayReminders.items.length > 0 && (
+                <div className="admin-reminder-list">
+                  {todayReminders.items.map((item) => (
+                    <article className="admin-reminder-card" key={item.id}>
+                      <h3>{item.subject}</h3>
+                      <p className="admin-reminder-meta">
+                        {[
+                          item.sentLabel,
+                          item.accountName,
+                          item.phone.startsWith('+') ? formatPhoneNumberDisplay(item.phone) : '',
+                          item.to,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                      <p>{item.preview}</p>
+                      {item.facts.length > 0 && <p className="admin-reminder-facts">{item.facts.join(' · ')}</p>}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </section>
       )}
 

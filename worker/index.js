@@ -11,6 +11,7 @@ import {
   upgradeReminderPlan,
 } from './reminders.js'
 import { reminderPlanById, reminderUpgradeQuote, storageLimit } from './reminder-dates.js'
+import { listTodayReminderEmails } from './reminder-today.js'
 import {
   UNSENT_FOLLOWUP_BATCH,
   UNSENT_FOLLOWUP_OPTOUT_PREFIX,
@@ -4083,6 +4084,12 @@ const verifyEmailOtp = async (request, env, body) => {
   })
 }
 
+const textDeliveryReady = (env) =>
+  Boolean(String(env.TWILIO_MESSAGING_SERVICE_SID || '').trim() || env.TWILIO_FROM_NUMBER)
+
+// This Mac has no text provider. An admin phone signs in with no code. The live API still texts one.
+const localAdminSignIn = (env, phoneE164) => isAdminPhone(phoneE164) && !textDeliveryReady(env)
+
 const handleStartAccountOtp = async (request, env) => {
   try {
     const body = (await readJson(request)) || {}
@@ -4101,13 +4108,14 @@ const handleStartAccountOtp = async (request, env) => {
       return jsonResponse(request, env, { error: 'Sign-in works with US and Canadian mobile numbers.' }, 400)
     }
 
+    // The fictional test number never sends a text, so only real numbers count toward these limits.
+    const localTestCode = phoneE164 === TEST_LOGIN_PHONE || localAdminSignIn(env, phoneE164)
     const existing = (await env.CARD_STORE.get(`otp:${phoneE164}`, 'json')) || null
-    if (existing?.sentAt && Date.now() - existing.sentAt < 30 * 1000) {
+    if (!localTestCode && existing?.sentAt && Date.now() - existing.sentAt < 30 * 1000) {
       return jsonResponse(request, env, { error: 'Please wait a moment before requesting another code.' }, 429)
     }
 
-    // The fictional test number never sends a text, so only real numbers count toward these limits.
-    if (phoneE164 !== TEST_LOGIN_PHONE) {
+    if (!localTestCode) {
       const ipLimited = await checkRateLimits(env, `otp-ip:${clientIp(request)}`, OTP_IP_LIMITS)
       const phoneLimited = ipLimited ? null : await checkRateLimits(env, `otp-phone:${phoneE164}`, OTP_PHONE_LIMITS)
       if (ipLimited || phoneLimited) {
@@ -4127,6 +4135,10 @@ const handleStartAccountOtp = async (request, env) => {
           503,
         )
       }
+    }
+
+    if (localAdminSignIn(env, phoneE164)) {
+      return openPhoneSession(request, env, phoneE164, source)
     }
 
     if (phoneE164 === TEST_LOGIN_PHONE) {
@@ -4242,11 +4254,19 @@ const handleVerifyAccountOtp = async (request, env) => {
       return jsonResponse(request, env, { error: 'That code does not match. Try again.' }, 400)
     }
 
-    if (phoneE164 === TEST_LOGIN_PHONE) {
-      await retireTestLoginAccount(env)
-    }
+    return openPhoneSession(request, env, phoneE164, source)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unable to confirm that code.'
+    return jsonResponse(request, env, { error: message }, 400)
+  }
+}
 
-    const userKey = `user:phone:${phoneE164}`
+const openPhoneSession = async (request, env, phoneE164, source) => {
+  if (phoneE164 === TEST_LOGIN_PHONE) {
+    await retireTestLoginAccount(env)
+  }
+
+  const userKey = `user:phone:${phoneE164}`
     const existingUser = (await env.CARD_STORE.get(userKey, 'json')) || null
     await resolvePhoneLoginAccount(env, phoneE164)
     const account = await upsertUserOnLogin(env, {
@@ -4305,10 +4325,6 @@ const handleVerifyAccountOtp = async (request, env) => {
             ? 'Welcome back.'
             : 'Your account is ready.',
     })
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unable to confirm that code.'
-    return jsonResponse(request, env, { error: message }, 400)
-  }
 }
 
 const readSessionCreditBalance = async (env, session) => {
@@ -6189,6 +6205,20 @@ const isAdminRequest = async (request, env) => {
 
 /** The deploy-email key only sends internal notices (deploy summaries, team texts, internal test emails). */
 const hasDeployNotifyKey = (request, env) => secretMatches(readAccountToken(request), env.DEPLOY_NOTIFY_SECRET)
+
+const handleAdminTodayReminders = async (request, env) => {
+  const denied = await requireAdminAccess(request, env)
+  if (denied) return denied
+  if (!accountDbReady(env)) {
+    return jsonResponse(request, env, { error: 'Account storage is not configured.' }, 500)
+  }
+  try {
+    return jsonResponse(request, env, await listTodayReminderEmails(env.ACCOUNT_DB))
+  } catch (error) {
+    console.error('today reminders failed', error)
+    return jsonResponse(request, env, { error: 'Unable to load today’s reminders.' }, 500)
+  }
+}
 
 const handleGetAdminMetrics = async (request, env) => {
   if (!(await isAdminRequest(request, env))) {
@@ -11032,6 +11062,10 @@ const handleRequest = async (request, env, ctx) => {
 
   if (request.method === 'GET' && url.pathname === '/api/admin/metrics') {
     return handleGetAdminMetrics(request, env)
+  }
+
+  if (request.method === 'GET' && url.pathname === '/api/admin/reminders/today') {
+    return handleAdminTodayReminders(request, env)
   }
 
   if (request.method === 'GET' && url.pathname === '/api/admin/costs') {

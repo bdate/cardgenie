@@ -4438,6 +4438,38 @@ select.is-placeholder option {
   gap: 8px 18px;
 }
 
+.admin-reminder-extra {
+  display: block;
+  margin-top: 4px;
+}
+
+.admin-reminder-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.admin-reminder-card {
+  padding-top: 12px;
+  border-top: 1px solid rgba(45, 103, 98, 0.12);
+}
+
+.admin-reminder-card h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.admin-reminder-meta,
+.admin-reminder-facts {
+  margin: 4px 0 0;
+  color: var(--gcu-grey);
+  font-size: 0.92rem;
+}
+
+.admin-reminder-card p {
+  margin: 8px 0 0;
+}
+
 .admin-grant-credits {
   display: grid;
   gap: 8px;
