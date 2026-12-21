@@ -3834,6 +3834,7 @@ function App() {
       phone: string
       subject: string
       preview: string
+      images?: Array<{ src: string; alt: string }>
       facts: string[]
     }>
   } | null>(null)
@@ -14679,6 +14680,15 @@ function App() {
                           .join(' · ')}
                       </p>
                       <p>{item.preview}</p>
+                      {item.images && item.images.length > 0 && (
+                        <div className="admin-reminder-images">
+                          {item.images.map((image) => (
+                            <a key={image.src} href={image.src} target="_blank" rel="noreferrer">
+                              <img src={image.src} alt={image.alt} />
+                            </a>
+                          ))}
+                        </div>
+                      )}
                       {item.facts.length > 0 && <p className="admin-reminder-facts">{item.facts.join(' · ')}</p>}
                     </article>
                   ))}

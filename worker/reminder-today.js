@@ -169,6 +169,7 @@ export const listTodayReminderEmails = async (db, now = new Date()) => {
       phone: row.phone_e164 || '',
       subject: mail.subject,
       preview,
+      images: (mail.samples || []).map((sample) => ({ src: sample.src, alt: sample.alt })),
       name: reminder.name,
       occasion: reminder.occasion,
       when,

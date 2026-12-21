@@ -44,6 +44,8 @@ test('today’s reminder emails include the message and the useful facts', async
   assert.equal(report.aboutTomorrow, 1)
   assert.equal(report.withCardEmail, 1)
   assert.equal(report.cardAlreadySent, 1)
+  assert.equal(report.items[0].images.length, 6)
+  assert.match(report.items[0].images[0].src, /^https:\/\/www\.card-genie\.com\/birthday-cards\/img\//)
   assert.equal(report.items[0].subject, 'Joe turns 40 tomorrow')
   assert.match(report.items[0].preview, /Make Joe a custom birthday card/)
   assert.equal(report.items[0].to, 'ada@example.com')

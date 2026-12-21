@@ -4470,6 +4470,26 @@ select.is-placeholder option {
   margin: 8px 0 0;
 }
 
+.admin-reminder-images {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.admin-reminder-images img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+@media (max-width: 640px) {
+  .admin-reminder-images {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .admin-grant-credits {
   display: grid;
   gap: 8px;
