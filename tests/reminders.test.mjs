@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { monthDaysDue, reminderUpgradeQuote, sendingIds } from '../worker/reminder-dates.js'
+import { monthDaysDue, reminderUpgradeQuote, resolveReminderZone, sendingIds, zoneWindows } from '../worker/reminder-dates.js'
 import { buildReminderEmail, samplesForOccasion } from '../worker/reminder-email.js'
 import { activateReminderPlan, addReminder, collectDueReminders, createMemoryReminderDb, dropReminderUpgrade, importReminders, performReminderAction, saveReminderSettings, updateReminder, upgradeReminderPlan } from '../worker/reminders.js'
 import { existsSync } from 'node:fs'
@@ -243,4 +243,20 @@ test('an upgrade raises the date limit and keeps the same end date', async () =>
   const dropped = await performReminderAction(db, 'user-9', 'list', {})
   assert.equal(dropped.body.limit, 100)
   assert.equal(dropped.body.planUntil, until)
+})
+
+test('reminder time zones include the UK, Canada, Australia, and Europe', async () => {
+  assert.equal(resolveReminderZone('Europe/London'), 'Europe/London')
+  assert.equal(resolveReminderZone('Europe/Berlin'), 'Europe/Paris')
+  assert.equal(resolveReminderZone('Australia/Melbourne'), 'Australia/Sydney')
+  assert.equal(resolveReminderZone('America/St_Johns'), 'America/St_Johns')
+  const londonMorning = zoneWindows(new Date('2026-12-22T08:10:00.000Z'))
+  assert.ok(londonMorning.some((window) => window.timeZone === 'Europe/London' && window.channel === 'email'))
+  assert.ok(!londonMorning.some((window) => window.timeZone === 'America/Los_Angeles' && window.channel === 'email'))
+  const db = createMemoryReminderDb()
+  const saved = await saveReminderSettings(db, 'user-uk', { timeZone: 'Europe/London' })
+  assert.equal(saved.settings.timeZone, 'Europe/London')
+  const listed = await performReminderAction(db, 'user-uk', 'list', {})
+  assert.equal(listed.body.settings.timeZone, 'Europe/London')
+  assert.equal(listed.body.settingsSaved, true)
 })

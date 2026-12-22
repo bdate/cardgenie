@@ -13,6 +13,54 @@ export const REMINDER_ZONES = {
   'America/Denver': 'Mountain',
   'America/Chicago': 'Central',
   'America/New_York': 'Eastern',
+  'America/Halifax': 'Atlantic',
+  'America/St_Johns': 'Newfoundland',
+  'Europe/London': 'UK',
+  'Europe/Dublin': 'Ireland',
+  'Europe/Lisbon': 'Portugal',
+  'Europe/Paris': 'Central Europe',
+  'Europe/Athens': 'Eastern Europe',
+  'Australia/Perth': 'Perth',
+  'Australia/Darwin': 'Darwin',
+  'Australia/Adelaide': 'Adelaide',
+  'Australia/Brisbane': 'Brisbane',
+  'Australia/Sydney': 'Sydney and Melbourne',
+  'Australia/Hobart': 'Hobart',
+}
+
+const REMINDER_ZONE_ALIASES = {
+  'America/Vancouver': 'America/Los_Angeles',
+  'America/Edmonton': 'America/Denver',
+  'America/Winnipeg': 'America/Chicago',
+  'America/Toronto': 'America/New_York',
+  'America/Moncton': 'America/Halifax',
+  'Europe/Berlin': 'Europe/Paris',
+  'Europe/Madrid': 'Europe/Paris',
+  'Europe/Rome': 'Europe/Paris',
+  'Europe/Amsterdam': 'Europe/Paris',
+  'Europe/Brussels': 'Europe/Paris',
+  'Europe/Vienna': 'Europe/Paris',
+  'Europe/Zurich': 'Europe/Paris',
+  'Europe/Stockholm': 'Europe/Paris',
+  'Europe/Oslo': 'Europe/Paris',
+  'Europe/Copenhagen': 'Europe/Paris',
+  'Europe/Warsaw': 'Europe/Paris',
+  'Europe/Prague': 'Europe/Paris',
+  'Europe/Budapest': 'Europe/Paris',
+  'Europe/Helsinki': 'Europe/Athens',
+  'Europe/Bucharest': 'Europe/Athens',
+  'Europe/Sofia': 'Europe/Athens',
+  'Europe/Riga': 'Europe/Athens',
+  'Europe/Tallinn': 'Europe/Athens',
+  'Europe/Vilnius': 'Europe/Athens',
+  'Australia/Melbourne': 'Australia/Sydney',
+  'Australia/Canberra': 'Australia/Sydney',
+}
+
+export const resolveReminderZone = (zone) => {
+  const value = String(zone || '')
+  if (REMINDER_ZONES[value]) return value
+  return REMINDER_ZONE_ALIASES[value] || ''
 }
 export const TEXT_HOURS = [9, 13, 17]
 const EMAIL_HOUR = 8

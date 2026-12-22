@@ -5,6 +5,7 @@ import {
   REMINDER_PLAN_CENTS,
   REMINDER_PLUS_CENTS,
   REMINDER_ZONES,
+  resolveReminderZone,
   TEXT_HOURS,
   enabledOffsets,
   isRealMonthDay,
@@ -102,7 +103,7 @@ const publicSettings = (settings, reminders) => {
       textEnabled: Boolean(settings.textEnabled) && active && !settings.textOptOut,
       textHour: TEXT_HOURS.includes(Number(settings.textHour)) ? Number(settings.textHour) : 9,
       textLead: textLeadOffset(settings),
-      timeZone: REMINDER_ZONES[settings.timeZone] ? settings.timeZone : 'America/Los_Angeles',
+      timeZone: resolveReminderZone(settings.timeZone) || 'America/Los_Angeles',
       emailOptOut: Boolean(settings.emailOptOut),
       textOptOut: Boolean(settings.textOptOut),
     },
@@ -129,8 +130,9 @@ const cleanSettings = (raw, current) => {
     return { error: 'Pick at least one day to be reminded.' }
   }
   if ('timeZone' in raw) {
-    if (!REMINDER_ZONES[raw.timeZone]) return { error: 'Choose Pacific, Mountain, Central, or Eastern.' }
-    next.timeZone = raw.timeZone
+    const zone = resolveReminderZone(raw.timeZone)
+    if (!zone) return { error: 'Choose a time zone from the list.' }
+    next.timeZone = zone
   }
   if ('textHour' in raw) {
     const hour = Number(raw.textHour)
@@ -441,8 +443,8 @@ const loadOwned = async (db, userId) => {
 }
 
 export const getReminderState = async (db, userId) => {
-  const { settings, reminders } = await loadOwned(db, userId)
-  return publicSettings(settings, reminders)
+  const { settings, reminders, hasSettings } = await loadOwned(db, userId)
+  return { ...publicSettings(settings, reminders), settingsSaved: hasSettings }
 }
 
 export const saveReminderSettings = async (db, userId, raw) => {

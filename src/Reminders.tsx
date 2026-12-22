@@ -31,6 +31,7 @@ type State = {
   limit: number
   reminders: Reminder[]
   accountEmail?: string
+  settingsSaved?: boolean
   upgrade?: UpgradeQuote | null
   added?: number
   already?: number
@@ -46,12 +47,67 @@ const upgradeCreditLine = (upgrade: UpgradeQuote) => {
   return `credit for ${upgrade.remainingMonths} months left`
 }
 
-const zones = [
-  ['America/Los_Angeles', 'Pacific'],
-  ['America/Denver', 'Mountain'],
-  ['America/Chicago', 'Central'],
-  ['America/New_York', 'Eastern'],
+const zoneGroups = [
+  ['United States and Canada', [
+    ['America/Los_Angeles', 'Pacific'],
+    ['America/Denver', 'Mountain'],
+    ['America/Chicago', 'Central'],
+    ['America/New_York', 'Eastern'],
+    ['America/Halifax', 'Atlantic'],
+    ['America/St_Johns', 'Newfoundland'],
+  ]],
+  ['United Kingdom and Ireland', [
+    ['Europe/London', 'UK'],
+    ['Europe/Dublin', 'Ireland'],
+  ]],
+  ['Europe', [
+    ['Europe/Lisbon', 'Portugal'],
+    ['Europe/Paris', 'France, Germany, Spain, Italy, and nearby'],
+    ['Europe/Athens', 'Greece, Finland, Romania, and nearby'],
+  ]],
+  ['Australia', [
+    ['Australia/Perth', 'Perth'],
+    ['Australia/Darwin', 'Darwin'],
+    ['Australia/Adelaide', 'Adelaide'],
+    ['Australia/Brisbane', 'Brisbane'],
+    ['Australia/Sydney', 'Sydney and Melbourne'],
+    ['Australia/Hobart', 'Hobart'],
+  ]],
 ] as const
+const zoneAliases: Record<string, string> = {
+  'America/Vancouver': 'America/Los_Angeles',
+  'America/Edmonton': 'America/Denver',
+  'America/Winnipeg': 'America/Chicago',
+  'America/Toronto': 'America/New_York',
+  'America/Moncton': 'America/Halifax',
+  'Europe/Berlin': 'Europe/Paris',
+  'Europe/Madrid': 'Europe/Paris',
+  'Europe/Rome': 'Europe/Paris',
+  'Europe/Amsterdam': 'Europe/Paris',
+  'Europe/Brussels': 'Europe/Paris',
+  'Europe/Vienna': 'Europe/Paris',
+  'Europe/Zurich': 'Europe/Paris',
+  'Europe/Stockholm': 'Europe/Paris',
+  'Europe/Oslo': 'Europe/Paris',
+  'Europe/Copenhagen': 'Europe/Paris',
+  'Europe/Warsaw': 'Europe/Paris',
+  'Europe/Prague': 'Europe/Paris',
+  'Europe/Budapest': 'Europe/Paris',
+  'Europe/Helsinki': 'Europe/Athens',
+  'Europe/Bucharest': 'Europe/Athens',
+  'Europe/Sofia': 'Europe/Athens',
+  'Europe/Riga': 'Europe/Athens',
+  'Europe/Tallinn': 'Europe/Athens',
+  'Europe/Vilnius': 'Europe/Athens',
+  'Australia/Melbourne': 'Australia/Sydney',
+  'Australia/Canberra': 'Australia/Sydney',
+}
+const listedZones = new Set<string>(zoneGroups.flatMap(([, zones]) => zones.map((zone) => zone[0])))
+const browserReminderZone = () => {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''
+  const mapped = zoneAliases[zone] || zone
+  return listedZones.has(mapped) ? mapped : ''
+}
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const occasions = ['Birthday', 'Anniversary', 'Work anniversary', 'Sympathy', 'Graduation', 'Retirement', 'Thank you']
 const emptyDraft = { name: '', occasion: 'Birthday', month: 1, day: 1, year: '', email: '', phone: '' }
@@ -219,6 +275,10 @@ export default function RemindersPanel({
     load()
       .then((body) => {
         if (gone) return
+        const browserZone = browserReminderZone()
+        if (!body.settingsSaved && browserZone && browserZone !== body.settings.timeZone) {
+          void post('/api/reminders/settings', { ...body.settings, timeZone: browserZone, textConsent }, 'Saving')
+        }
         try {
           const saved = JSON.parse(sessionStorage.getItem('cardGenieReminderImport') || 'null')
           if (Array.isArray(saved) && saved.length) {
@@ -424,7 +484,11 @@ export default function RemindersPanel({
           </fieldset>
           <label>Your time zone
             <select value={state.settings.timeZone} onChange={(event) => saveSettings({ timeZone: event.target.value })}>
-              {zones.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              {zoneGroups.map(([group, zones]) => (
+                <optgroup key={group} label={group}>
+                  {zones.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </optgroup>
+              ))}
             </select>
           </label>
           <label>Email the reminder to
