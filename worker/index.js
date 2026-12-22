@@ -5267,7 +5267,7 @@ const handleReminderCheckout = async (request, env) => {
             name: upgrade ? 'Card Genie reminders, upgrade to 500 dates' : `Card Genie reminders for a year, ${planName}`,
             description: upgrade
               ? `Raises this year's plan to 500 dates. The end date stays the same.`
-              : `Up to ${plan.limit} dates, cellphone reminders, and 5 credits. Billed once per year.`,
+              : `Up to ${plan.limit} dates, cellphone reminders for US and Canadian mobiles, and 5 credits. Billed once per year.`,
           },
         },
       }],

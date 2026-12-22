@@ -108,6 +108,10 @@ const browserReminderZone = () => {
   const mapped = zoneAliases[zone] || zone
   return listedZones.has(mapped) ? mapped : ''
 }
+const cellphoneCountryNote = <>
+  Email reminders work in every country.
+  <span className="reminders-plan-line">Cellphone reminders go to <span className="reminders-country-break">US and Canadian mobiles.</span></span>
+</>
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const occasions = ['Birthday', 'Anniversary', 'Work anniversary', 'Sympathy', 'Graduation', 'Retirement', 'Thank you']
 const emptyDraft = { name: '', occasion: 'Birthday', month: 1, day: 1, year: '', email: '', phone: '' }
@@ -398,7 +402,7 @@ export default function RemindersPanel({
           </p>
           <ul>
             <li><span aria-hidden="true">✓</span> Email reminders for 100 dates</li>
-            <li><span aria-hidden="true">✓</span> Cellphone reminders, one day</li>
+            <li><span aria-hidden="true">✓</span> Cellphone reminders, US and Canada</li>
             <li><span aria-hidden="true">✓</span> 5 credits to send a card</li>
             <li><span aria-hidden="true">✓</span> Every date stays saved</li>
           </ul>
@@ -425,7 +429,7 @@ export default function RemindersPanel({
           )}
           <ul>
             <li><span aria-hidden="true">✓</span> Email reminders for 500 dates</li>
-            <li><span aria-hidden="true">✓</span> Cellphone reminders, one day</li>
+            <li><span aria-hidden="true">✓</span> Cellphone reminders, US and Canada</li>
             <li><span aria-hidden="true">✓</span> {state?.upgrade ? 'This year’s 5 credits stay' : '5 credits to send a card'}</li>
             <li><span aria-hidden="true">✓</span> Every date stays saved</li>
           </ul>
@@ -444,6 +448,7 @@ export default function RemindersPanel({
           )}
         </article>
       </div>
+      <p className="reminders-plan-note">{cellphoneCountryNote}</p>
     </section>
   }
 
@@ -506,6 +511,7 @@ export default function RemindersPanel({
         </div>
         <div className="reminders-group">
           <h3>Text reminders</h3>
+          <p className="reminders-plan-note">{cellphoneCountryNote}</p>
           {!state.planActive && <p className="reminders-plan-note">Only available with a yearly plan.</p>}
           <label className={state.planActive ? undefined : 'reminders-locked'}>
             Text the reminder to
@@ -517,9 +523,18 @@ export default function RemindersPanel({
               onChange={(event) => { if (state.planActive) setTextDraft(event.target.value) }}
               onBlur={(event) => {
                 if (!state.planActive) return
-                const entered = phoneTen(event.target.value)
-                const next = entered && entered !== phoneTen(phone) ? entered : ''
+                const raw = event.target.value.trim()
                 setTextDraft(null)
+                if (!raw) {
+                  if (state.settings.notifyPhone) saveSettings({ notifyPhone: '' })
+                  return
+                }
+                const entered = phoneTen(raw)
+                if (!entered) {
+                  setError('Cellphone reminders go to a US or Canadian mobile. Use 10 digits, like (925) 555-1234.')
+                  return
+                }
+                const next = entered !== phoneTen(phone) ? entered : ''
                 if (next !== (state.settings.notifyPhone || '')) saveSettings({ notifyPhone: next })
               }}
             />
@@ -555,7 +570,7 @@ export default function RemindersPanel({
               $10 per year (less than $1 a month){' '}
               <span className="reminders-plan-rest">for 100 dates.</span>
               <span className="reminders-plan-line">$24 per year ($2 a month) for 500.</span>
-              <span className="reminders-plan-line">Both include cellphone reminders.</span>
+              <span className="reminders-plan-line">Both include cellphone reminders for US and Canadian mobiles.</span>
             </p>
           </div>
         )}
@@ -639,7 +654,7 @@ export default function RemindersPanel({
               $10 per year (less than $1 a month){' '}
               <span className="reminders-plan-rest">for 100 dates.</span>
               <span className="reminders-plan-line">$24 per year ($2 a month) for 500.</span>
-              <span className="reminders-plan-line">Both include cellphone reminders.</span>
+              <span className="reminders-plan-line">Both include cellphone reminders for US and Canadian mobiles.</span>
             </p>
               </div>
             )}
@@ -689,7 +704,7 @@ export default function RemindersPanel({
               $10 per year (less than $1 a month){' '}
               <span className="reminders-plan-rest">for 100 dates.</span>
               <span className="reminders-plan-line">$24 per year ($2 a month) for 500.</span>
-              <span className="reminders-plan-line">Both include cellphone reminders.</span>
+              <span className="reminders-plan-line">Both include cellphone reminders for US and Canadian mobiles.</span>
             </p>
           </div>
         )}
