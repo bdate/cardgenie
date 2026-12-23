@@ -1,6 +1,20 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { copyFileSync } from 'node:fs'
+import { copyFileSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const remindersLanding = fileURLToPath(new URL('./public/reminders/index.html', import.meta.url))
+
+const serveRemindersLanding = (req, res, next) => {
+  const path = String(req.url || '').split('?')[0]
+  if (path !== '/reminders' && path !== '/reminders/') {
+    next()
+    return
+  }
+  res.statusCode = 200
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  res.end(readFileSync(remindersLanding))
+}
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -11,6 +25,15 @@ export default defineConfig({
       name: 'copy-spa-fallback',
       closeBundle() {
         copyFileSync('dist/index.html', 'dist/404.html')
+      },
+    },
+    {
+      name: 'reminders-landing',
+      configureServer(server) {
+        server.middlewares.use(serveRemindersLanding)
+      },
+      configurePreviewServer(server) {
+        server.middlewares.use(serveRemindersLanding)
       },
     },
   ],

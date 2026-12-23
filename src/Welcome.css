@@ -9,7 +9,9 @@
 .welcome-brand img { object-fit:contain; border-radius:16px; }
 .welcome-brand span { font:700 36px 'Dancing Script', cursive; padding-top:8px; white-space:nowrap; }
 .welcome-header nav, .welcome-footer nav { display:flex; align-items:center; gap:30px; font-size:13px; font-weight:600; }
+.welcome-footer nav { flex-wrap: wrap; justify-content: flex-end; }
 .welcome-header nav a, .welcome-footer a { text-decoration:none; }
+.welcome-footer nav a { white-space: nowrap; }
 .welcome-header nav button { background:transparent; color:var(--ink); border:1px solid #315f5b55; padding:10px 22px; border-radius:30px; }
 .welcome-hero { display:grid; grid-template-columns: 1fr 1.05fr; align-items:center; gap:24px; padding: 55px 40px 75px; min-height: 640px; }
 .welcome-eyebrow { font-size:10px; font-weight:800; letter-spacing:2px; line-height:1.8; margin:0 0 22px; }

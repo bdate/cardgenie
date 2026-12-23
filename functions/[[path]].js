@@ -3,14 +3,26 @@
 // work via the script in index.html.
 const API_ORIGIN = 'https://api.card-genie.com'
 const REMINDER_WELCOME = /^\/welcome\/(gcu|brem|reminders)\/?$/i
-const REMINDERS_PAGE = /^\/reminders(?:\/plan)?\/?$/i
+const REMINDERS_LANDING = /^\/reminders\/?$/i
+const REMINDERS_PLAN = /^\/reminders\/plan\/?$/i
 const ACCOUNT_PAGE = /^\/account(?:\/(?:profile|recipients|scheduled|cards|credits|printed|delete))?\/?$/i
 
 export const onRequestGet = async ({ request, env, next }) => {
   const path = new URL(request.url).pathname
   // Same page with or without the trailing slash. A static rewrite to index.html
   // gets sent to the homepage, so this returns the app shell and leaves the address.
-  if (REMINDER_WELCOME.test(path) || REMINDERS_PAGE.test(path) || ACCOUNT_PAGE.test(path)) {
+  // Signed-out /reminders is the public landing page. The page itself opens the
+  // signed-in list when a saved session is already on the device.
+  if (REMINDERS_LANDING.test(path)) {
+    const page = await env.ASSETS.fetch(new URL('/reminders/index.html', request.url))
+    if (page.ok) {
+      const headers = new Headers(page.headers)
+      headers.set('content-type', 'text/html; charset=utf-8')
+      headers.set('cache-control', 'no-cache')
+      return new Response(page.body, { status: 200, headers })
+    }
+  }
+  if (REMINDER_WELCOME.test(path) || REMINDERS_PLAN.test(path) || ACCOUNT_PAGE.test(path)) {
     const shell = await env.ASSETS.fetch(new URL('/', request.url))
     return new Response(shell.body, { status: 200, headers: shell.headers })
   }
