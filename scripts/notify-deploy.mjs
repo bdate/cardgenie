@@ -9,7 +9,7 @@
  * Env:
  *   DEPLOY_NOTIFY_SECRET (required) — worker secret
  *   DEPLOY_NOTIFY_API (optional) — defaults to production worker
- *   DEPLOY_NOTIFY_TO (optional) — defaults to cardgenie@gcuniverse.com
+ *   DEPLOY_NOTIFY_TO (optional) — defaults to support@card-genie.com
  */
 import { readFileSync } from 'node:fs'
 
@@ -18,7 +18,7 @@ const apiBase = (process.env.DEPLOY_NOTIFY_API || 'https://cardgenie-api.autumn-
   '',
 )
 const secret = String(process.env.DEPLOY_NOTIFY_SECRET || '').trim()
-const to = String(process.env.DEPLOY_NOTIFY_TO || 'cardgenie@gcuniverse.com').trim()
+const to = String(process.env.DEPLOY_NOTIFY_TO || 'support@card-genie.com').trim()
 
 const args = process.argv.slice(2)
 let summary = ''

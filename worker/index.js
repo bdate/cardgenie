@@ -2046,7 +2046,7 @@ const sendEmailDelivery = async ({ env, to, copy, attachments = [] }) => {
 }
 
 /** Ops inbox for live deploy summaries. */
-const DEPLOY_SUMMARY_TO = 'cardgenie@gcuniverse.com'
+const DEPLOY_SUMMARY_TO = 'support@card-genie.com'
 
 const formatDeploySubjectStamp = (date = new Date()) => {
   try {
@@ -4369,7 +4369,7 @@ const DAILY_VOLUME_ALERTS = {
   generate: { label: 'card covers created', alertAt: 100, pauseAt: 300 },
   otp: { label: 'sign-in codes requested', alertAt: 50, pauseAt: 200 },
 }
-const SAFETY_ALERT_EMAIL = 'cardgenie@gcuniverse.com'
+const SAFETY_ALERT_EMAIL = 'support@card-genie.com'
 const ANON_REVISION_LIMIT_MESSAGE =
   'You’ve used today’s free changes. Sign in to keep editing. It only takes a moment.'
 
@@ -7059,7 +7059,7 @@ const runCardDelivery = async (request, env, { session, record, method, destinat
 
 const SCHEDULED_SEND_CRON = '*/5 * * * *'
 const DAILY_REPORT_CRON = '0 * * * *'
-const DAILY_REPORT_TO = 'cardgenie@gcuniverse.com'
+const DAILY_REPORT_TO = 'support@card-genie.com'
 
 const reportRange = (kind, dayKey) => {
   if (kind === 'weekly') return { kind, startDay: weekStartDay(dayKey), endDay: dayKey }
@@ -10128,7 +10128,7 @@ const handleAdminTeamText = async (request, env) => {
   return jsonResponse(request, env, { ok: true, to })
 }
 
-const INTERNAL_EMAIL_RECIPIENTS = new Set([DEPLOY_SUMMARY_TO, 'nasser@gcuniverse.com', 'support@card-genie.com', 'cards@card-genie.com'])
+const INTERNAL_EMAIL_RECIPIENTS = new Set([DEPLOY_SUMMARY_TO, 'nasser@gcuniverse.com', 'support@card-genie.com', 'cards@card-genie.com', 'cardgenie@gcuniverse.com'])
 
 const handleAdminInternalEmail = async (request, env) => {
   if (!(await hasDeployNotifyKey(request, env))) {
