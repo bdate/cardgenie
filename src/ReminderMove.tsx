@@ -1,9 +1,22 @@
 import { useEffect, useState } from 'react'
+import { clearAccountSession, readAccountSession, type AccountSession } from './accountAuth'
 import { readReminderFile, type BremReminderPreview } from './bremReminders'
 import { trackBrem } from './partnerTraffic'
+import ReminderAccountGate from './ReminderAccountGate'
 import './Welcome.css'
 
-const joinHref = '/reminders/?utm_source=brem-move'
+const apiBase = (import.meta.env.VITE_API_BASE_URL || 'https://api.card-genie.com').replace(/\/$/, '')
+const reviewHref = '/reminders/?utm_source=brem-move'
+const importStorageKey = 'cardGenieReminderImport'
+
+const savedImportItems = () => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(importStorageKey) || 'null')
+    return Array.isArray(saved) && saved.length ? saved : null
+  } catch {
+    return null
+  }
+}
 
 export default function ReminderMove() {
   useEffect(() => { document.title = 'Bring your dates with you | Card Genie' }, [])
@@ -11,6 +24,39 @@ export default function ReminderMove() {
   const [preview, setPreview] = useState<BremReminderPreview | null>(null)
   const [fileName, setFileName] = useState('')
   const [error, setError] = useState('')
+  const [session, setSession] = useState<AccountSession | null>(null)
+  const [checkingSession, setCheckingSession] = useState(true)
+  const [showJoin, setShowJoin] = useState(false)
+
+  useEffect(() => {
+    const saved = readAccountSession()
+    if (!saved) {
+      setCheckingSession(false)
+      return
+    }
+    let gone = false
+    fetch(`${apiBase}/api/account`, { headers: { Authorization: `Bearer ${saved.token}` } })
+      .then((response) => {
+        if (gone) return
+        if (!response.ok) {
+          clearAccountSession()
+          setSession(null)
+          return
+        }
+        setSession(saved)
+      })
+      .catch(() => { if (!gone) setSession(saved) })
+      .finally(() => { if (!gone) setCheckingSession(false) })
+    return () => { gone = true }
+  }, [])
+
+  const goReview = () => { location.assign(reviewHref) }
+  const signedIn = Boolean(session)
+
+  const afterSignIn = (next: AccountSession) => {
+    setSession(next)
+    if (savedImportItems()) goReview()
+  }
 
   const readFile = async (file: File | undefined) => {
     setError('')
@@ -25,14 +71,29 @@ export default function ReminderMove() {
     }
     setFileName(file.name)
     setPreview(next)
-    try { sessionStorage.setItem('cardGenieReminderImport', JSON.stringify(next.items)) } catch { /* The account page can still read a new file. */ }
+    try { sessionStorage.setItem(importStorageKey, JSON.stringify(next.items)) } catch { /* The reminders page can still read a new file. */ }
+  }
+
+  const scrollTo = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const openJoin = () => {
+    setShowJoin(true)
+    window.setTimeout(() => {
+      document.getElementById('join-account')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      document.querySelector<HTMLInputElement>('#join-account input')?.focus()
+    }, 50)
   }
 
   return <div className="welcome welcome-c welcome-reminder welcome-move">
     <a className="welcome-skip" href="#welcome-main">Skip to content</a>
     <header className="welcome-header">
       <a className="welcome-brand" href="/" aria-label="Card Genie home"><img src="/logo-mark.png" width="56" height="56" alt="" /><span>Card Genie</span></a>
-      <nav aria-label="Welcome navigation"><button onClick={() => location.assign(joinHref)}>Sign in</button></nav>
+      <nav aria-label="Welcome navigation">
+        {signedIn
+          ? <button onClick={goReview}>My reminders</button>
+          : <button onClick={openJoin}>Sign in</button>}
+      </nav>
     </header>
     <main id="welcome-main">
       <section className="welcome-hero" aria-labelledby="welcome-heading">
@@ -40,34 +101,68 @@ export default function ReminderMove() {
           <p className="welcome-reminder-hello">Welcome <span>Birthday-Reminders.com user</span></p>
           <h1 id="welcome-heading">Bring your dates <span className="welcome-move-title-rest">with you.</span></h1>
           <p className="welcome-lede">
-            Birthday Reminders is moving to Card Genie. Join, then upload the reminder file you saved.
-            <span className="welcome-reminder-next">The file ends in .bds.</span>
+            Birthday Reminders is moving to Card Genie.
+            <span className="welcome-reminder-next">Create your account on this page, then upload the reminder file you saved.</span>
           </p>
-          <div className="welcome-hero-actions">
-            <a className="welcome-primary welcome-start" href={joinHref}>Join Card Genie <span aria-hidden="true">→</span></a>
-          </div>
-          <p className="welcome-reassurance">Already joined? Sign in, then upload the file below.</p>
+          <section className="welcome-move-join" id="join-account" aria-labelledby="join-heading">
+            <p className="welcome-eyebrow">STEP 1</p>
+            <h2 id="join-heading">{signedIn ? 'You’re signed in' : 'Create your account'}</h2>
+            {checkingSession ? (
+              <p>Checking whether you’re already signed in…</p>
+            ) : signedIn ? (
+              <p>Your account is ready. Upload the reminder file in the next step.</p>
+            ) : showJoin ? (
+              <>
+                <p>Register or sign in here.</p>
+                <ReminderAccountGate onSignedIn={afterSignIn} />
+              </>
+            ) : (
+              <p>Register or sign in here.</p>
+            )}
+          </section>
+          {(signedIn || !showJoin) && (
+            <>
+              <div className="welcome-hero-actions">
+                {signedIn
+                  ? <button className="welcome-primary welcome-start" type="button" onClick={() => scrollTo('upload-reminders')}>Upload your file <span aria-hidden="true">→</span></button>
+                  : <button className="welcome-primary welcome-start" type="button" onClick={openJoin}>Create your account <span aria-hidden="true">→</span></button>}
+              </div>
+              <p className="welcome-reassurance">
+                {signedIn
+                  ? 'You’re signed in. Upload the file below, then review the dates before they are saved.'
+                  : 'Already have an account? Click Create your account, then sign in.'}
+              </p>
+            </>
+          )}
         </div>
       </section>
 
-      <section className="welcome-move-upload" aria-labelledby="upload-heading">
+      <section className="welcome-move-upload" id="upload-reminders" aria-labelledby="upload-heading">
         <p className="welcome-eyebrow">STEP 2</p>
         <h2 id="upload-heading">Upload your reminders</h2>
-        <p>Choose the .bds file you exported from Birthday Reminders.</p>
+        <p>Choose the .bds file you exported <span className="welcome-move-nowrap">from Birthday Reminders.</span></p>
         <label className="welcome-bds-file">
-          Choose your .bds file
+          Choose your file
           <input
             type="file"
             accept=".bds,.txt,.csv,text/plain,text/csv"
             onChange={event => { void readFile(event.target.files?.[0]) }}
           />
         </label>
+        <p className="welcome-bds-note">Note: If you can't select your bds file, <span className="welcome-bds-note-rest">rename it to a txt file</span></p>
         {error && <p className="welcome-quick-error" role="alert">{error}</p>}
         {preview && <div className="welcome-bds-result" role="status">
           <p><strong>{preview.dates} {preview.dates === 1 ? 'date' : 'dates'} ready.</strong> {fileName}</p>
           {preview.names.length > 0 && <p>{preview.names.join(', ')}{preview.dates > preview.names.length ? ', and more.' : '.'}</p>}
           {preview.setAside > 0 && <p>{preview.setAside} {preview.setAside === 1 ? 'row was' : 'rows were'} set aside. {preview.kind === 'sheet' ? 'Those were missing a name or a date.' : 'Those were test entries or one-time notes.'}</p>}
-          <p>Join (or sign in) and review this list before it is saved.</p>
+          {signedIn ? (
+            <>
+              <p>Review this list before it is saved.</p>
+              <button className="welcome-primary welcome-start" type="button" onClick={goReview}>Review these dates <span aria-hidden="true">→</span></button>
+            </>
+          ) : (
+            <p>Create your account above, then review this list.</p>
+          )}
         </div>}
       </section>
     </main>
