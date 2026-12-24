@@ -5,6 +5,8 @@ const API_ORIGIN = 'https://api.card-genie.com'
 const REMINDER_WELCOME = /^\/welcome\/(gcu|brem|reminders)\/?$/i
 const REMINDERS_LANDING = /^\/reminders\/?$/i
 const REMINDERS_PLAN = /^\/reminders\/plan\/?$/i
+const REMINDER_SAMPLES = /^\/reminders\/samples\/?$/i
+const REMINDER_SAMPLE_CARDS = /^\/reminders\/samples\/cards\/?$/i
 const ACCOUNT_PAGE = /^\/account(?:\/(?:profile|recipients|scheduled|cards|credits|printed|delete))?\/?$/i
 
 export const onRequestGet = async ({ request, env, next }) => {
@@ -19,6 +21,17 @@ export const onRequestGet = async ({ request, env, next }) => {
       const headers = new Headers(page.headers)
       headers.set('content-type', 'text/html; charset=utf-8')
       headers.set('cache-control', 'no-cache')
+      return new Response(page.body, { status: 200, headers })
+    }
+  }
+  if (REMINDER_SAMPLES.test(path) || REMINDER_SAMPLE_CARDS.test(path)) {
+    const file = REMINDER_SAMPLE_CARDS.test(path) ? '/reminders/samples/cards/index.html' : '/reminders/samples/index.html'
+    const page = await env.ASSETS.fetch(new URL(file, request.url))
+    if (page.ok) {
+      const headers = new Headers(page.headers)
+      headers.set('content-type', 'text/html; charset=utf-8')
+      headers.set('cache-control', 'no-cache')
+      headers.set('x-robots-tag', 'noindex')
       return new Response(page.body, { status: 200, headers })
     }
   }

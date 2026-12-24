@@ -22,6 +22,8 @@ test('reminders and reminders\/ both serve the landing page, and the plan page s
   assert.match(routes, /REMINDERS_LANDING = \/\^\\\/reminders\\\/\?\$\/i/)
   assert.match(routes, /\/reminders\/index\.html/)
   assert.match(routes, /REMINDERS_PLAN = \/\^\\\/reminders\\\/plan\\\/\?\$\/i/)
+  assert.match(routes, /REMINDER_SAMPLES = \/\^\\\/reminders\\\/samples\\\/\?\$\/i/)
+  assert.match(routes, /\/reminders\/samples\/index\.html/)
   assert.match(sitemap, /https:\/\/www\.card-genie\.com\/reminders\//)
   assert.match(home, /href="\/reminders\/"/)
 })

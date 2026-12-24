@@ -4,16 +4,25 @@ import { copyFileSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 const remindersLanding = fileURLToPath(new URL('./public/reminders/index.html', import.meta.url))
+const reminderSamples = fileURLToPath(new URL('./public/reminders/samples/index.html', import.meta.url))
+const reminderSampleCards = fileURLToPath(new URL('./public/reminders/samples/cards/index.html', import.meta.url))
 
 const serveRemindersLanding = (req, res, next) => {
   const path = String(req.url || '').split('?')[0]
-  if (path !== '/reminders' && path !== '/reminders/') {
+  const file = path === '/reminders' || path === '/reminders/'
+    ? remindersLanding
+    : path === '/reminders/samples' || path === '/reminders/samples/'
+      ? reminderSamples
+      : path === '/reminders/samples/cards' || path === '/reminders/samples/cards/'
+        ? reminderSampleCards
+        : ''
+  if (!file) {
     next()
     return
   }
   res.statusCode = 200
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
-  res.end(readFileSync(remindersLanding))
+  res.end(readFileSync(file))
 }
 
 // https://vite.dev/config/

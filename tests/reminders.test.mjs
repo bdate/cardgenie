@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { monthDaysDue, reminderUpgradeQuote, resolveReminderZone, sendingIds, zoneWindows } from '../worker/reminder-dates.js'
-import { buildReminderEmail, samplesForOccasion } from '../worker/reminder-email.js'
+import { buildReminderEmail, genderFromName, pickReminderSamples, reminderSampleHint, samplesForOccasion } from '../worker/reminder-email.js'
 import { activateReminderPlan, addReminder, collectDueReminders, createMemoryReminderDb, dropReminderUpgrade, importReminders, performReminderAction, saveReminderSettings, updateReminder, upgradeReminderPlan } from '../worker/reminders.js'
 import { existsSync } from 'node:fs'
 
@@ -108,11 +108,67 @@ test('a birthday reminder email shows six birthday cards and a clear invitation'
   assert.doesNotMatch(due[0].subject, /is tomorrow/)
   for (const occasion of ['Birthday', 'Anniversary', 'Work anniversary', 'Sympathy', 'Graduation', 'Retirement', 'Thank you']) {
     const gallery = samplesForOccasion(occasion)
-    assert.equal(gallery.files.length, 6)
+    const expected = occasion === 'Birthday' ? 115 : occasion === 'Anniversary' ? 27 : 10
+    assert.equal(gallery.files.length, expected)
+    assert.equal(new Set(gallery.files).size, gallery.files.length)
     for (const file of gallery.files) {
       assert.equal(existsSync(new URL(`../public/${gallery.folder}/img/${file}`, import.meta.url)), true)
     }
+    const picked = pickReminderSamples(gallery)
+    assert.equal(picked.length, 6)
+    assert.equal(new Set(picked).size, 6)
+    for (const file of picked) assert.equal(gallery.files.includes(file), true)
+    if (gallery.plain) {
+      assert.equal(gallery.plain.every((file) => gallery.files.includes(file)), true)
+      assert.equal(picked.filter((file) => gallery.plain.includes(file)).length, 2)
+      for (const row of [picked.slice(0, 3), picked.slice(3, 6)]) {
+        assert.equal(row.filter((file) => gallery.plain.includes(file)).length, 1)
+      }
+    }
+    if (gallery.sameSex) {
+      assert.equal(gallery.sameSex.every((file) => gallery.files.includes(file)), true)
+      assert.ok(picked.filter((file) => gallery.sameSex.includes(file)).length <= 1)
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        const again = pickReminderSamples(gallery)
+        assert.ok(again.filter((file) => gallery.sameSex.includes(file)).length <= 1)
+      }
+    }
   }
+  const birthdayEmail = buildReminderEmail({
+    reminder: { name: 'Mindy Gaemi', occasion: 'Birthday', month: 6, day: 1, year: 1967 },
+    offset: 1,
+    eventYear: 2026,
+    link: 'https://www.card-genie.com/',
+    stop: '',
+  })
+  const anniversaryEmail = buildReminderEmail({
+    reminder: { name: 'Mindy Gaemi', occasion: 'Anniversary', month: 6, day: 1 },
+    offset: 1,
+    eventYear: 2026,
+    link: 'https://www.card-genie.com/',
+    stop: '',
+  })
+  const birthdayFiles = birthdayEmail.html.match(/birthday-cards\/img\/([^"]+\.jpg)/g) || []
+  const anniversaryFiles = anniversaryEmail.html.match(/anniversary-cards\/img\/([^"]+\.jpg)/g) || []
+  assert.equal(birthdayFiles.length, 6)
+  assert.equal(anniversaryFiles.length, 6)
+  assert.equal(new Set(birthdayFiles).size, 6)
+  assert.equal(new Set(anniversaryFiles).size, 6)
+  for (const src of birthdayFiles) assert.equal(samplesForOccasion('Birthday').files.includes(src.split('/').pop()), true)
+  for (const src of anniversaryFiles) assert.equal(samplesForOccasion('Anniversary').files.includes(src.split('/').pop()), true)
+  const birthdayPlain = samplesForOccasion('Birthday').plain
+  const anniversaryPlain = samplesForOccasion('Anniversary').plain
+  const birthdayPicked = birthdayFiles.map((src) => src.split('/').pop())
+  const anniversaryPicked = anniversaryFiles.map((src) => src.split('/').pop())
+  assert.equal(birthdayPicked.filter((file) => birthdayPlain.includes(file)).length, 2)
+  assert.equal(anniversaryPicked.filter((file) => anniversaryPlain.includes(file)).length, 2)
+  for (const row of [birthdayPicked.slice(0, 3), birthdayPicked.slice(3, 6)]) {
+    assert.equal(row.filter((file) => birthdayPlain.includes(file)).length, 1)
+  }
+  for (const row of [anniversaryPicked.slice(0, 3), anniversaryPicked.slice(3, 6)]) {
+    assert.equal(row.filter((file) => anniversaryPlain.includes(file)).length, 1)
+  }
+  assert.ok(anniversaryPicked.filter((file) => samplesForOccasion('Anniversary').sameSex.includes(file)).length <= 1)
   const sympathy = buildReminderEmail({
     reminder: { name: 'Mindy Gaemi', occasion: 'Sympathy', month: 3, day: 23 },
     offset: 1,
@@ -124,6 +180,56 @@ test('a birthday reminder email shows six birthday cards and a clear invitation'
   assert.match(sympathy.html, /March 23\. Make Mindy a custom sympathy card\. It only takes a minute\./)
   assert.match(sympathy.html, /sympathy-cards\/img\//)
   assert.doesNotMatch(sympathy.html, /birthday-cards/)
+  assert.match(birthdayEmail.html, /href="https:\/\/www\.card-genie\.com\/reminders\/\?start=1#email-reminders"/)
+  assert.match(birthdayEmail.html, /You can turn these off in your Card Genie account\./)
+  assert.match(birthdayEmail.text, /https:\/\/www\.card-genie\.com\/reminders\/\?start=1#email-reminders/)
+  assert.equal(genderFromName('Mindy Gaemi'), 'female')
+  assert.equal(genderFromName('Leo Park'), 'male')
+  assert.equal(genderFromName('Mom'), 'female')
+  assert.equal(genderFromName('Dad'), 'male')
+  assert.equal(genderFromName('Jordan Lee'), '')
+  assert.equal(genderFromName('Anna and Mike'), '')
+  assert.equal(reminderSampleHint({ name: 'Mindy Gaemi', occasion: 'Birthday', year: 1967 }, 2026).age, 59)
+  const birthdayPeople = samplesForOccasion('Birthday').people
+  for (const [file, tag] of Object.entries(birthdayPeople)) {
+    if (tag.min != null) assert.equal(tag.max - tag.min <= 5, true, file)
+  }
+  const maleBirthdayCharacters = Object.entries(birthdayPeople).filter(([, tag]) => tag.gender === 'male').map(([file]) => file)
+  const femaleBirthdayCharacters = Object.entries(birthdayPeople).filter(([, tag]) => tag.gender === 'female').map(([file]) => file)
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const mindy = pickReminderSamples(samplesForOccasion('Birthday'), 6, Math.random, reminderSampleHint({ name: 'Mindy Gaemi', occasion: 'Birthday', year: 1967 }, 2026))
+    assert.equal(mindy.some((file) => maleBirthdayCharacters.includes(file)), false)
+    assert.equal(mindy.filter((file) => femaleBirthdayCharacters.includes(file)).length >= 4, true)
+    assert.equal(mindy.includes('mom-birthday-pencil.jpg'), false)
+    assert.equal(mindy.includes('elder-woman-vintage.jpg'), false)
+    assert.equal(mindy.includes('grandma-80th-watercolor.jpg'), false)
+    assert.equal(mindy.includes('woman-sixty-five-watercolor.jpg'), false)
+    assert.equal(mindy.includes('woman-seventy-vintage.jpg'), false)
+    assert.equal(mindy.some((file) => ['woman-late-fifties-watercolor.jpg', 'woman-fifty-nine-watercolor.jpg', 'woman-fifty-eight-editorial.jpg', 'woman-late-fifties-vintage.jpg'].includes(file)), true)
+    const ruth = pickReminderSamples(samplesForOccasion('Birthday'), 6, Math.random, reminderSampleHint({ name: 'Grandma Ruth', occasion: 'Birthday', year: 1946 }, 2026))
+    assert.equal(ruth.includes('woman-late-fifties-watercolor.jpg'), false)
+    assert.equal(ruth.includes('woman-fifty-nine-watercolor.jpg'), false)
+    assert.equal(ruth.includes('woman-sixties-pencil.jpg'), false)
+    assert.equal(ruth.includes('mom-birthday-pencil.jpg'), false)
+    assert.equal(ruth.includes('late-fifties-still-life-watercolor.jpg'), false)
+    const helen = pickReminderSamples(samplesForOccasion('Birthday'), 6, Math.random, reminderSampleHint({ name: 'Helen Brooks', occasion: 'Birthday', year: 1956 }, 2026))
+    assert.equal(helen.includes('grandma-80th-watercolor.jpg'), false)
+    assert.equal(helen.includes('elder-woman-vintage.jpg'), false)
+    assert.equal(helen.includes('woman-late-fifties-watercolor.jpg'), false)
+    assert.equal(helen.includes('woman-sixty-five-watercolor.jpg'), false)
+    assert.equal(helen.includes('mom-birthday-pencil.jpg'), false)
+    const susan = pickReminderSamples(samplesForOccasion('Birthday'), 6, Math.random, reminderSampleHint({ name: 'Susan Hale', occasion: 'Birthday', year: 1981 }, 2026))
+    assert.equal(susan.includes('late-fifties-still-life-watercolor.jpg'), false)
+    assert.equal(susan.includes('late-fifties-garden-still-life-watercolor.jpg'), false)
+    assert.equal(susan.includes('cake-candles-watercolor.jpg') || susan.includes('mid-forties-still-life-watercolor.jpg') || susan.includes('mid-forties-garden-still-life-vintage.jpg'), true)
+    const leo = pickReminderSamples(samplesForOccasion('Birthday'), 6, Math.random, reminderSampleHint({ name: 'Leo Park', occasion: 'Birthday', year: 2020 }, 2026))
+    assert.equal(leo.some((file) => femaleBirthdayCharacters.includes(file)), false)
+    assert.equal(leo.includes('nephew-6th-storybook.jpg') || leo.includes('white-boy-five-comic.jpg') || leo.includes('black-boy-toddler-storybook.jpg'), true)
+  }
+  const graduationFemale = pickReminderSamples(samplesForOccasion('Graduation'), 6, Math.random, { gender: 'female' })
+  assert.equal(graduationFemale.filter((file) => samplesForOccasion('Graduation').people[file]?.gender === 'female').length >= 4, true)
+  const retirementMale = pickReminderSamples(samplesForOccasion('Retirement'), 6, Math.random, { gender: 'male' })
+  assert.equal(retirementMale.filter((file) => samplesForOccasion('Retirement').people[file]?.gender === 'male').length >= 4, true)
 })
 
 test('a typed date is marked added, and a file date is marked imported', async () => {

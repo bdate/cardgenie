@@ -19,6 +19,7 @@ const run = (args) => {
   if (result.status !== 0) process.exit(result.status || 1)
 }
 
+run(['scripts/build-reminder-samples.mjs'])
 run(['node_modules/typescript/bin/tsc', '-b'])
 run(['node_modules/vite/bin/vite.js', 'build'])
 run(['scripts/assert-pages-api.mjs'])

@@ -215,6 +215,11 @@ export default function RemindersPanel({
   }
 
   useEffect(() => {
+    if (!state || window.location.hash !== '#email-reminders') return
+    document.getElementById('email-reminders')?.scrollIntoView({ block: 'start' })
+  }, [state])
+
+  useEffect(() => {
     let gone = false
     const params = new URLSearchParams(window.location.search)
     const paidReturn = params.get('reminders') === 'paid'
@@ -479,7 +484,7 @@ export default function RemindersPanel({
     ) : notice ? <p className="reminders-notice" role="status">{notice}</p> : null}
     {!state ? <p>Loading your dates…</p> : <>
       <div className="reminders-settings">
-        <div className="reminders-group">
+        <div className="reminders-group" id="email-reminders">
           <h3>Email reminders</h3>
           <fieldset>
             <legend>When should we email you?</legend>
