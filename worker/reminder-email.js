@@ -32,7 +32,7 @@ const files = {
     'white-boy-six-watercolor.jpg', 'boy-sixth-still-life-comic.jpg',
     'toddler-second-still-life-storybook.jpg', 'teen-sixteenth-still-life-poster.jpg',
     'late-fifties-garden-still-life-watercolor.jpg', 'black-girl-ten-comic.jpg',
-    'teen-boy-sixteen-poster.jpg', 'man-fifty-one-watercolor.jpg',
+    'teen-boy-sixteen-poster.jpg', 'blonde-boy-sixteen-watercolor.jpg', 'white-girl-eleven-editorial.jpg', 'man-fifty-one-watercolor.jpg',
     'woman-fifty-nine-watercolor.jpg', 'woman-fifty-eight-editorial.jpg',
     'late-fifties-books-still-life-watercolor.jpg', 'white-girl-nine-watercolor.jpg',
     'ninth-still-life-storybook.jpg', 'woman-twenty-six-poster.jpg',
@@ -62,13 +62,13 @@ const files = {
   graduation: ['college-grad-watercolor.jpg', 'kindergarten-grad-storybook.jpg', 'grad-travel-poster.jpg', 'high-school-grad-comic.jpg', 'law-school-grad-editorial.jpg', 'career-change-grad-3d.jpg', 'kindergarten-boy-grad-storybook.jpg', 'teen-girl-grad-watercolor.jpg', 'college-man-grad-poster.jpg', 'woman-career-grad-editorial.jpg'],
   retirement: ['teacher-retire-watercolor.jpg', 'golf-retire-comic.jpg', 'rv-retire-poster.jpg', 'pilot-retire-editorial.jpg', 'boss-retire-collage.jpg', 'trains-retire-pencil.jpg', 'woman-garden-retire-watercolor.jpg', 'woman-travel-retire-comic.jpg', 'grandma-retire-vintage.jpg', 'man-fishing-retire-pencil.jpg'],
   'thank-you': ['teacher-thanks-storybook.jpg', 'nurse-thanks-editorial.jpg', 'host-thanksgiving-collage.jpg', 'mentor-thanks-vector.jpg', 'neighbor-fence-claymation.jpg', 'babysitter-thanks-3d.jpg', 'male-teacher-thanks-storybook.jpg', 'female-nurse-thanks-editorial.jpg', 'coach-thanks-comic.jpg', 'host-thanks-watercolor.jpg'],
-  wedding: ['vineyard-wedding-watercolor.jpg', 'beach-wedding-poster.jpg', 'rustic-wedding-papercut.jpg', 'second-wedding-vintage.jpg', 'two-grooms-editorial.jpg', 'courthouse-wedding-vector.jpg'],
+  wedding: ['vineyard-wedding-watercolor.jpg', 'beach-wedding-poster.jpg', 'rustic-wedding-papercut.jpg', 'second-wedding-vintage.jpg', 'two-grooms-editorial.jpg', 'courthouse-wedding-vector.jpg', 'mixed-wedding-watercolor.jpg'],
   'get-well': ['grandpa-chess-watercolor.jpg', 'kid-tonsils-storybook.jpg', 'runner-get-well-poster.jpg', 'friend-knee-comic.jpg', 'mom-get-well-pencil.jpg', 'coworker-get-well-vector.jpg', 'woman-get-well-watercolor.jpg', 'boy-get-well-comic.jpg', 'man-get-well-poster.jpg', 'grandma-get-well-vintage.jpg'],
   christmas: ['cabin-christmas-watercolor.jpg', 'kids-snowman-storybook.jpg', 'vintage-santa.jpg', 'ornaments-mom-pencil.jpg', 'family-pajamas-3d.jpg', 'office-christmas-vector.jpg'],
   'valentines-day': ['wife-valentine-watercolor.jpg', 'kids-valentine-storybook.jpg', 'girlfriend-valentine-poster.jpg', 'husband-valentine-comic.jpg', 'long-distance-papercut.jpg', 'galentine-3d.jpg'],
   'mothers-day': ['mom-pottery-watercolor.jpg', 'grandma-mothers-day-pencil.jpg', 'mom-travel-poster.jpg', 'mom-lasagna-comic.jpg', 'stepmom-editorial.jpg', 'new-mom-nursery.jpg'],
   'fathers-day': ['dad-workshop-pencil.jpg', 'dad-fishing-poster.jpg', 'dad-air-guitar-comic.jpg', 'grandpa-fathers-day-vintage.jpg', 'stepdad-editorial.jpg', 'new-dad-3d.jpg'],
-  'new-baby': ['adoption-watercolor.jpg', 'baby-boy-storybook.jpg', 'baby-with-dog-pencil.jpg', 'grandbaby-vintage.jpg', 'baby-girl-nursery.jpg', 'twins-claymation.jpg'],
+  'new-baby': ['adoption-watercolor.jpg', 'baby-boy-storybook.jpg', 'baby-with-dog-pencil.jpg', 'grandbaby-vintage.jpg', 'baby-girl-nursery.jpg', 'twins-claymation.jpg', 'mixed-new-baby-watercolor.jpg'],
   invitations: ['baby-shower-invite-watercolor.jpg', 'kids-birthday-invite-storybook.jpg', 'graduation-party-invite-poster.jpg', 'save-the-date-paper-cut.jpg', 'holiday-party-invite-collage.jpg', 'retirement-party-invite-editorial.jpg'],
 }
 
@@ -97,6 +97,47 @@ const plain = {
 
 const sameSex = {
   anniversary: ['two-women-editorial.jpg', 'two-men-poster.jpg'],
+  wedding: ['two-grooms-editorial.jpg'],
+  'new-baby': ['adoption-watercolor.jpg'],
+}
+
+const blonde = {
+  birthday: ['teen-girl-sixteen-watercolor.jpg', 'blonde-boy-sixteen-watercolor.jpg'],
+}
+
+const whiteLook = {
+  birthday: [
+    'grandma-80th-watercolor.jpg', 'nephew-6th-storybook.jpg', 'dad-50th-comic.jpg', 'mom-birthday-pencil.jpg', 'older-man-pencil.jpg',
+    'blonde-woman-twenties-watercolor.jpg', 'blonde-man-thirties-poster.jpg', 'man-twenties-pencil.jpg', 'woman-thirties-vintage.jpg',
+    'white-man-thirties-editorial.jpg', 'white-girl-nine-storybook.jpg', 'white-boy-five-comic.jpg', 'teen-boy-poster.jpg',
+    'man-forties-editorial.jpg', 'woman-fifties-watercolor.jpg', 'woman-sixties-pencil.jpg', 'man-sixties-vintage.jpg',
+    'white-girl-toddler-claymation.jpg', 'boy-nine-pencil.jpg', 'woman-late-fifties-watercolor.jpg', 'woman-early-sixties-pencil.jpg',
+    'woman-seventy-vintage.jpg', 'man-late-fifties-comic.jpg', 'man-late-seventies-vintage.jpg', 'man-eighties-pencil.jpg',
+    'teen-girl-sixteen-watercolor.jpg', 'teen-boy-seventeen-comic.jpg', 'white-boy-toddler-storybook.jpg', 'white-girl-five-storybook.jpg',
+    'boy-eleven-pencil.jpg', 'woman-mid-thirties-watercolor.jpg', 'man-mid-thirties-comic.jpg', 'woman-mid-forties-watercolor.jpg',
+    'man-mid-forties-editorial.jpg', 'woman-early-fifties-watercolor.jpg', 'man-early-fifties-pencil.jpg', 'white-boy-six-watercolor.jpg',
+    'white-girl-nine-watercolor.jpg', 'woman-forty-five-watercolor.jpg', 'man-sixty-two-watercolor.jpg', 'man-eighty-watercolor.jpg',
+    'woman-sixty-five-watercolor.jpg', 'woman-seventy-three-watercolor.jpg', 'man-fifty-one-watercolor.jpg',
+    'blonde-boy-sixteen-watercolor.jpg', 'white-girl-eleven-editorial.jpg',
+  ],
+  anniversary: [
+    'wife-10th-watercolor.jpg', 'parents-40th-vintage.jpg', 'white-couple-twenties-watercolor.jpg', 'white-couple-thirties-comic.jpg',
+    'white-couple-forties-editorial.jpg', 'white-couple-fifties-vintage.jpg', 'white-couple-forties-watercolor.jpg',
+  ],
+  congratulations: [
+    'engagement-watercolor.jpg', 'marathon-poster.jpg', 'man-new-job-editorial.jpg', 'man-work-anniversary-poster.jpg', 'woman-work-anniversary-vintage.jpg',
+  ],
+  sympathy: ['man-sympathy-watercolor.jpg', 'woman-sympathy-pencil.jpg', 'elder-woman-sympathy-vintage.jpg'],
+  graduation: ['career-change-grad-3d.jpg', 'kindergarten-boy-grad-storybook.jpg', 'teen-girl-grad-watercolor.jpg', 'woman-career-grad-editorial.jpg'],
+  retirement: ['golf-retire-comic.jpg', 'pilot-retire-editorial.jpg', 'trains-retire-pencil.jpg', 'woman-garden-retire-watercolor.jpg', 'grandma-retire-vintage.jpg', 'man-fishing-retire-pencil.jpg'],
+  'thank-you': ['nurse-thanks-editorial.jpg', 'mentor-thanks-vector.jpg', 'babysitter-thanks-3d.jpg', 'male-teacher-thanks-storybook.jpg', 'female-nurse-thanks-editorial.jpg', 'host-thanks-watercolor.jpg'],
+  wedding: ['vineyard-wedding-watercolor.jpg', 'second-wedding-vintage.jpg', 'mixed-wedding-watercolor.jpg'],
+  'get-well': ['friend-knee-comic.jpg', 'mom-get-well-pencil.jpg', 'woman-get-well-watercolor.jpg', 'boy-get-well-comic.jpg', 'man-get-well-poster.jpg', 'grandma-get-well-vintage.jpg'],
+  christmas: ['kids-snowman-storybook.jpg', 'ornaments-mom-pencil.jpg', 'family-pajamas-3d.jpg'],
+  'valentines-day': ['wife-valentine-watercolor.jpg', 'kids-valentine-storybook.jpg', 'husband-valentine-comic.jpg'],
+  'mothers-day': ['mom-pottery-watercolor.jpg', 'grandma-mothers-day-pencil.jpg', 'new-mom-nursery.jpg'],
+  'fathers-day': ['dad-workshop-pencil.jpg', 'dad-fishing-poster.jpg', 'dad-air-guitar-comic.jpg', 'grandpa-fathers-day-vintage.jpg', 'stepdad-editorial.jpg', 'new-dad-3d.jpg'],
+  'new-baby': ['grandbaby-vintage.jpg', 'mixed-new-baby-watercolor.jpg'],
 }
 
 const people = {
@@ -186,6 +227,8 @@ const people = {
     'late-fifties-garden-still-life-watercolor.jpg': { gender: 'female', min: 57, max: 60 },
     'black-girl-ten-comic.jpg': { gender: 'female', min: 9, max: 11 },
     'teen-boy-sixteen-poster.jpg': { gender: 'male', min: 15, max: 17 },
+    'blonde-boy-sixteen-watercolor.jpg': { gender: 'male', min: 15, max: 17 },
+    'white-girl-eleven-editorial.jpg': { gender: 'female', min: 10, max: 12 },
     'man-fifty-one-watercolor.jpg': { gender: 'male', min: 49, max: 52 },
     'woman-fifty-nine-watercolor.jpg': { gender: 'female', min: 57, max: 60 },
     'woman-fifty-eight-editorial.jpg': { gender: 'female', min: 56, max: 59 },
@@ -289,23 +332,55 @@ const people = {
     'man-get-well-poster.jpg': { gender: 'male', min: 25, max: 42 },
     'grandma-get-well-vintage.jpg': { gender: 'female', min: 68, max: 90 },
   },
+  anniversary: {
+    'wife-10th-watercolor.jpg': { pair: 'mixed' },
+    'boyfriend-1st-comic.jpg': { pair: 'mixed' },
+    'husband-25th-poster.jpg': { pair: 'mixed' },
+    'parents-40th-vintage.jpg': { pair: 'mixed' },
+    'young-couple-watercolor.jpg': { pair: 'mixed' },
+    'older-couple-vintage.jpg': { pair: 'mixed' },
+    'two-women-editorial.jpg': { pair: 'women' },
+    'two-men-poster.jpg': { pair: 'men' },
+    'couple-comic.jpg': { pair: 'mixed' },
+    'white-couple-twenties-watercolor.jpg': { pair: 'mixed' },
+    'white-couple-thirties-comic.jpg': { pair: 'mixed' },
+    'white-couple-forties-editorial.jpg': { pair: 'mixed' },
+    'white-couple-fifties-vintage.jpg': { pair: 'mixed' },
+    'white-couple-forties-watercolor.jpg': { pair: 'mixed' },
+    'mixed-couple-fifties-watercolor.jpg': { pair: 'mixed' },
+    'mixed-couple-sixties-vintage.jpg': { pair: 'mixed' },
+  },
+  wedding: {
+    'vineyard-wedding-watercolor.jpg': { pair: 'mixed' },
+    'beach-wedding-poster.jpg': { pair: 'mixed' },
+    'second-wedding-vintage.jpg': { pair: 'mixed' },
+    'two-grooms-editorial.jpg': { pair: 'men' },
+    'courthouse-wedding-vector.jpg': { pair: 'mixed' },
+    'mixed-wedding-watercolor.jpg': { pair: 'mixed' },
+  },
+  'new-baby': {
+    'adoption-watercolor.jpg': { pair: 'men' },
+    'baby-with-dog-pencil.jpg': { pair: 'mixed' },
+    'grandbaby-vintage.jpg': { pair: 'mixed' },
+    'mixed-new-baby-watercolor.jpg': { pair: 'mixed' },
+  },
 }
 
 const galleries = {
-  birthday: { folder: 'birthday-cards', caption: 'A few birthday card samples', files: files.birthday, plain: plain.birthday, people: people.birthday },
-  anniversary: { folder: 'anniversary-cards', caption: 'A few anniversary card samples', files: files.anniversary, plain: plain.anniversary, sameSex: sameSex.anniversary },
-  congratulations: { folder: 'congratulations-cards', caption: 'A few celebration card samples', files: files.congratulations, people: people.congratulations },
-  sympathy: { folder: 'sympathy-cards', caption: 'A few sympathy card samples', files: files.sympathy, people: people.sympathy },
-  graduation: { folder: 'graduation-cards', caption: 'A few graduation card samples', files: files.graduation, people: people.graduation },
-  retirement: { folder: 'retirement-cards', caption: 'A few retirement card samples', files: files.retirement, people: people.retirement },
-  'thank-you': { folder: 'thank-you-cards', caption: 'A few thank-you card samples', files: files['thank-you'], people: people['thank-you'] },
-  wedding: { folder: 'wedding-cards', caption: 'A few wedding card samples', files: files.wedding },
-  'get-well': { folder: 'get-well-cards', caption: 'A few get-well card samples', files: files['get-well'], people: people['get-well'] },
-  christmas: { folder: 'christmas-cards', caption: 'A few Christmas card samples', files: files.christmas },
-  'valentines-day': { folder: 'valentines-day-cards', caption: 'A few Valentine card samples', files: files['valentines-day'] },
-  'mothers-day': { folder: 'mothers-day-cards', caption: 'A few Mother’s Day card samples', files: files['mothers-day'] },
-  'fathers-day': { folder: 'fathers-day-cards', caption: 'A few Father’s Day card samples', files: files['fathers-day'] },
-  'new-baby': { folder: 'new-baby-cards', caption: 'A few new-baby card samples', files: files['new-baby'] },
+  birthday: { folder: 'birthday-cards', caption: 'A few birthday card samples', files: files.birthday, plain: plain.birthday, people: people.birthday, white: whiteLook.birthday, blonde: blonde.birthday },
+  anniversary: { folder: 'anniversary-cards', caption: 'A few anniversary card samples', files: files.anniversary, plain: plain.anniversary, sameSex: sameSex.anniversary, people: people.anniversary, white: whiteLook.anniversary },
+  congratulations: { folder: 'congratulations-cards', caption: 'A few celebration card samples', files: files.congratulations, people: people.congratulations, white: whiteLook.congratulations },
+  sympathy: { folder: 'sympathy-cards', caption: 'A few sympathy card samples', files: files.sympathy, people: people.sympathy, white: whiteLook.sympathy },
+  graduation: { folder: 'graduation-cards', caption: 'A few graduation card samples', files: files.graduation, people: people.graduation, white: whiteLook.graduation },
+  retirement: { folder: 'retirement-cards', caption: 'A few retirement card samples', files: files.retirement, people: people.retirement, white: whiteLook.retirement },
+  'thank-you': { folder: 'thank-you-cards', caption: 'A few thank-you card samples', files: files['thank-you'], people: people['thank-you'], white: whiteLook['thank-you'] },
+  wedding: { folder: 'wedding-cards', caption: 'A few wedding card samples', files: files.wedding, sameSex: sameSex.wedding, people: people.wedding, white: whiteLook.wedding },
+  'get-well': { folder: 'get-well-cards', caption: 'A few get-well card samples', files: files['get-well'], people: people['get-well'], white: whiteLook['get-well'] },
+  christmas: { folder: 'christmas-cards', caption: 'A few Christmas card samples', files: files.christmas, white: whiteLook.christmas },
+  'valentines-day': { folder: 'valentines-day-cards', caption: 'A few Valentine card samples', files: files['valentines-day'], white: whiteLook['valentines-day'] },
+  'mothers-day': { folder: 'mothers-day-cards', caption: 'A few Mother’s Day card samples', files: files['mothers-day'], white: whiteLook['mothers-day'] },
+  'fathers-day': { folder: 'fathers-day-cards', caption: 'A few Father’s Day card samples', files: files['fathers-day'], white: whiteLook['fathers-day'] },
+  'new-baby': { folder: 'new-baby-cards', caption: 'A few new-baby card samples', files: files['new-baby'], sameSex: sameSex['new-baby'], people: people['new-baby'], white: whiteLook['new-baby'] },
   invitations: { folder: 'invitations', caption: 'A few invitation samples', files: files.invitations },
 }
 
@@ -369,7 +444,7 @@ const layoutFlavors = [
 export const reminderLayoutFlavors = layoutFlavors
 
 const femaleNames = new Set('ava emma olivia sophia isabella mia charlotte amelia harper evelyn abigail emily ella elizabeth sofia mila scarlett madison luna chloe penelope layla zoey nora lily eleanor hannah lillian addison ellie stella natalie zoe leah hazel violet aurora savannah audrey brooklyn bella claire lucy paisley anna caroline genesis aaliyah kennedy kinsley allison maya sarah madelyn adeline ariana elena gabriella alice madeline cora ruby eva serenity autumn hailey gianna valentina isla eliana nevaeh ivy sadie piper lydia josephine julia delilah arianna vivian kaylee sophie brielle clara hadley melanie mackenzie reagan liliana aubrey jade katherine isabelle mary natalia maria athena ximena aria leilani faith rose khloe alexandra jasmine london molly brianna sydney margaret katrina mindy priya aisha nina karen patricia diane susan denise helen lisa tess linda kayla rachel laura emma carol margaret ruth zoe sofia hannah barbara mrs ms miss mom mommy mother grandma grandmother nana gigi wife daughter sister aunt girlfriend'.split(' '))
-const maleNames = new Set('liam noah oliver elijah james william benjamin lucas henry theodore jack levi alexander jackson mateo daniel michael mason sebastian ethan logan owen samuel jacob asher aiden john joseph leo luke david julian hudson grayson matthew ezra gabriel carter isaac jayden luca anthony dylan lincoln thomas maverick elias josiah charles christopher andrew nolan easton colton adrian robert paul frank richard gary tom marcus andre victor ben jake omar malik male mr sir dad daddy father grandpa grandfather papa husband son brother uncle boyfriend coach'.split(' '))
+const maleNames = new Set('liam noah oliver elijah james william benjamin lucas henry theodore jack levi alexander jackson mateo daniel michael mike mason sebastian ethan logan owen samuel jacob asher aiden john joseph leo luke david julian hudson grayson matthew ezra gabriel carter isaac jayden luca anthony dylan lincoln thomas maverick elias josiah charles christopher andrew nolan easton colton adrian robert paul frank richard gary tom marcus andre victor ben jake omar malik male mr sir dad daddy father grandpa grandfather papa husband son brother uncle boyfriend coach'.split(' '))
 const femaleWords = new Set(['mom', 'mommy', 'mother', 'grandma', 'grandmother', 'nana', 'gigi', 'wife', 'daughter', 'sister', 'aunt', 'girlfriend', 'mrs', 'ms', 'miss'])
 const maleWords = new Set(['dad', 'daddy', 'father', 'grandpa', 'grandfather', 'papa', 'husband', 'son', 'brother', 'uncle', 'boyfriend', 'mr', 'sir'])
 
@@ -385,9 +460,23 @@ export const genderFromName = (name) => {
   return ''
 }
 
+export const coupleFromName = (name) => {
+  const raw = String(name || '').trim()
+  if (!raw || !/&|\band\b/i.test(raw)) return ''
+  const parts = raw.split(/\s*(?:&|\band\b)\s*/i).map((part) => part.trim()).filter(Boolean)
+  if (parts.length < 2) return ''
+  const genders = parts.map((part) => genderFromName(part))
+  if (genders.every((gender) => gender === 'female')) return 'women'
+  if (genders.every((gender) => gender === 'male')) return 'men'
+  if (genders.includes('female') && genders.includes('male')) return 'mixed'
+  if (genders.filter(Boolean).length === 1) return 'one'
+  return ''
+}
+
 export const reminderSampleHint = (reminder, eventYear) => ({
   age: birthdayAge(reminder, eventYear),
   gender: genderFromName(reminder?.name),
+  couple: coupleFromName(reminder?.name),
 })
 
 const tagFor = (gallery, file) => gallery.people?.[file] || {}
@@ -438,31 +527,76 @@ const rankFiles = (items, gallery, hint, random) => shuffle(items, random).sort(
   return leftScore - rightScore
 })
 
+const pairFits = (gallery, file, couple) => {
+  if (!couple) return true
+  const pair = tagFor(gallery, file).pair
+  if (!pair) return true
+  if (couple === 'mixed' || couple === 'one') return pair === 'mixed'
+  if (couple === 'women') return pair !== 'men'
+  if (couple === 'men') return pair !== 'women'
+  return true
+}
+
+const isSameSexCard = (gallery, file) => {
+  const pair = tagFor(gallery, file).pair
+  return pair === 'women' || pair === 'men' || (gallery.sameSex || []).includes(file)
+}
+
+const isWhiteCard = (gallery, file) => (gallery.white || []).includes(file)
+
+const isBlondeCard = (gallery, file) => (gallery.blonde || []).includes(file)
+
+const genderFits = (gallery, file, gender) => {
+  if (!gender) return true
+  const tagged = tagFor(gallery, file).gender
+  return !tagged || tagged === gender
+}
+
+const ensureMatch = (picked, pool, predicate) => {
+  if (picked.some(predicate)) return picked
+  const extra = pool.find((file) => predicate(file) && !picked.includes(file))
+  if (!extra) return picked
+  for (let index = picked.length - 1; index >= 0; index -= 1) {
+    if (!predicate(picked[index])) {
+      const next = [...picked]
+      next[index] = extra
+      return next
+    }
+  }
+  return picked
+}
+
+const takeCards = (pool, gallery, hint, count) => {
+  const picked = []
+  let sameSexCount = 0
+  const couple = hint.couple
+  for (const file of pool) {
+    if (picked.length >= count) break
+    if (isSameSexCard(gallery, file)) {
+      if (couple === 'mixed' || couple === 'one') continue
+      if (!couple && sameSexCount >= 1) continue
+      sameSexCount += 1
+    }
+    picked.push(file)
+  }
+  return picked
+}
+
 export const pickReminderSamples = (galleryOrFiles, count = 6, random = Math.random, hint = {}) => {
   const gallery = Array.isArray(galleryOrFiles) ? { files: galleryOrFiles, plain: [] } : galleryOrFiles
   const files = gallery.files || []
   const plainFiles = gallery.plain || []
   const sampleHint = hint || {}
+  const whitePoolFor = (pool) => pool.filter((file) => isWhiteCard(gallery, file) && genderFits(gallery, file, sampleHint.gender) && pairFits(gallery, file, sampleHint.couple))
   if (plainFiles.length >= 2 && files.length - plainFiles.length >= 4) {
-    const sameSexFiles = gallery.sameSex || []
     const rankedCharacters = rankFiles(files.filter((item) => !plainFiles.includes(item)), gallery, sampleHint, random)
-    const genderedCharacters = sampleHint.gender
-      ? rankedCharacters.filter((file) => {
-        const gender = tagFor(gallery, file).gender
-        return !gender || gender === sampleHint.gender
-      })
-      : rankedCharacters
+    const genderedCharacters = rankedCharacters.filter((file) => genderFits(gallery, file, sampleHint.gender) && pairFits(gallery, file, sampleHint.couple))
     const characterPool = nearestPool(genderedCharacters, gallery, sampleHint.age, 4)
-    const characters = []
-    let sameSexCount = 0
-    for (const file of characterPool) {
-      if (characters.length >= 4) break
-      if (sameSexFiles.includes(file)) {
-        if (sameSexCount >= 1) continue
-        sameSexCount += 1
-      }
-      characters.push(file)
+    let characters = takeCards(characterPool, gallery, sampleHint, 4)
+    if (sampleHint.age === 16) {
+      characters = ensureMatch(characters, characterPool, (file) => isBlondeCard(gallery, file) && genderFits(gallery, file, sampleHint.gender))
     }
+    characters = ensureMatch(characters, whitePoolFor(characterPool), (file) => isWhiteCard(gallery, file))
     const rankedPlains = rankFiles(plainFiles, gallery, sampleHint, random)
     const genderedPlains = sampleHint.gender
       ? rankedPlains.filter((file) => {
@@ -476,7 +610,14 @@ export const pickReminderSamples = (galleryOrFiles, count = 6, random = Math.ran
     let plainIndex = 0
     return flavor.map((slot) => (slot === 'plain' ? plains[plainIndex++] : characters[characterIndex++]))
   }
-  return rankFiles(files, gallery, sampleHint, random).slice(0, Math.min(count, files.length))
+  const ranked = rankFiles(files, gallery, sampleHint, random).filter((file) => pairFits(gallery, file, sampleHint.couple))
+  let picked = takeCards(ranked, gallery, sampleHint, Math.min(count, ranked.length))
+  if (picked.length < Math.min(count, files.length)) {
+    const extra = rankFiles(files, gallery, sampleHint, random).filter((file) => pairFits(gallery, file, sampleHint.couple) && !picked.includes(file))
+    picked = takeCards([...picked, ...extra], gallery, sampleHint, Math.min(count, files.length))
+  }
+  picked = ensureMatch(picked, whitePoolFor(ranked.length ? ranked : files), (file) => isWhiteCard(gallery, file))
+  return picked.slice(0, Math.min(count, picked.length))
 }
 
 const shortName = (name) => {

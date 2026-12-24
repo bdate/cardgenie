@@ -17,6 +17,8 @@ const emails = [
   ['Boy turning 6, age and name known', { name: 'Leo Park', occasion: 'Birthday', month: 5, day: 9, year: 2020 }],
   ['Girl turning 9, age and name known', { name: 'Zoe Adams', occasion: 'Birthday', month: 8, day: 2, year: 2017 }],
   ['Teen boy turning 16, age and name known', { name: 'Jake Miller', occasion: 'Birthday', month: 4, day: 11, year: 2010 }],
+  ['Teen girl turning 16, age and name known', { name: 'Chloe Adams', occasion: 'Birthday', month: 4, day: 11, year: 2010 }],
+  ['Girl turning 11, age and name known', { name: 'Emma Walsh', occasion: 'Birthday', month: 8, day: 2, year: 2015 }],
   ['Woman turning 26, age and name known', { name: 'Priya Shah', occasion: 'Birthday', month: 7, day: 18, year: 2000 }],
   ['Man turning 34, age and name known', { name: 'Daniel Brooks', occasion: 'Birthday', month: 2, day: 14, year: 1992 }],
   ['Woman turning 45, age and name known', { name: 'Susan Hale', occasion: 'Birthday', month: 11, day: 8, year: 1981 }],
@@ -39,6 +41,8 @@ const emails = [
   ['Sympathy, Diane', { name: 'Diane Moore', occasion: 'Sympathy', month: 3, day: 23 }],
   ['Sympathy, James', { name: 'James Ortiz', occasion: 'Sympathy', month: 3, day: 23 }],
   ['Anniversary couple, Anna and Mike', { name: 'Anna and Mike', occasion: 'Anniversary', month: 9, day: 4 }],
+  ['Wedding couple, Anna and Mike', { name: 'Anna and Mike', occasion: 'Wedding', month: 9, day: 4 }],
+  ['New baby, Anna and Mike', { name: 'Anna and Mike', occasion: 'New baby', month: 9, day: 4 }],
 ]
 
 const cardGrid = (occasion) => {
@@ -46,7 +50,7 @@ const cardGrid = (occasion) => {
   const cards = gallery.files.map((file) => {
     const kind = gallery.plain?.includes(file) ? 'No character' : 'Character'
     const tag = gallery.people?.[file]
-    const who = tag ? [tag.gender, tag.min ? `${tag.min}–${tag.max}` : ''].filter(Boolean).join(', ') : ''
+    const who = tag ? [tag.gender, tag.pair, tag.min ? `${tag.min}–${tag.max}` : ''].filter(Boolean).join(', ') : ''
     return `<figure style="margin:0;background:#fff;border-radius:14px;padding:10px;box-shadow:0 1px 4px rgba(36,49,43,.08);">
       <img src="${origin}/${gallery.folder}/img/${file}" alt="${file}" width="220" style="width:100%;height:auto;border-radius:10px;display:block;">
       <figcaption style="margin-top:8px;font:13px/1.4 Arial,sans-serif;color:#3d4a43;">${file}<br><span style="color:#68756b;">${kind}${who ? ` · ${who}` : ''}</span></figcaption>
@@ -73,7 +77,7 @@ const emailCards = emails.map(([label, reminder]) => {
     const file = sample.src.split('/').pop()
     return gallery.plain?.includes(file) ? `${file} (no character)` : file
   }).join(', ')
-  const known = [hint.age ? `age ${hint.age}` : 'age unknown', hint.gender || 'gender unknown'].join(', ')
+  const known = [hint.age ? `age ${hint.age}` : 'age unknown', hint.couple ? `${hint.couple} couple` : (hint.gender || 'gender unknown')].join(', ')
   return `<section style="margin:0 0 40px;"><h2 style="font-family:Arial,sans-serif;font-size:16px;color:#24312b;">${label}</h2><p style="font-family:Arial,sans-serif;font-size:13px;color:#68756b;">Using ${known}. ${files}</p>${mail.html}</section>`
 }).join('\n')
 
@@ -104,7 +108,7 @@ const cardsPage = `<!doctype html>
 <body style="margin:0;padding:24px;background:#e8e2d8;">
   <h1 style="font-family:Georgia,serif;color:#24312b;">Reminder card images</h1>
   <p style="font-family:Arial,sans-serif;color:#3d4a43;">Every reminder sample. <a href="/reminders/samples">See the matched email samples</a>.</p>
-  ${['Birthday', 'Anniversary', 'Work anniversary', 'Sympathy', 'Graduation', 'Retirement', 'Thank you', 'Get well', 'Christmas'].map(cardGrid).join('')}
+  ${['Birthday', 'Anniversary', 'Work anniversary', 'Sympathy', 'Graduation', 'Retirement', 'Thank you', 'Get well', 'Christmas', 'Wedding', 'Valentine’s Day', 'Mother’s Day', 'Father’s Day', 'New baby', 'Invitations'].map(cardGrid).join('')}
 </body>
 </html>
 `
