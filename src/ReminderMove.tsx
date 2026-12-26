@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { clearAccountSession, readAccountSession, type AccountSession } from './accountAuth'
-import { readReminderFile, type BremReminderPreview } from './bremReminders'
+import { importErrorLines, importFileError, importSkipMessage, readReminderFile, readSavedImport, savedImportPayload, type BremReminderPreview } from './bremReminders'
 import { trackBrem } from './partnerTraffic'
 import ReminderAccountGate from './ReminderAccountGate'
 import './Welcome.css'
@@ -9,14 +9,7 @@ const apiBase = (import.meta.env.VITE_API_BASE_URL || 'https://api.card-genie.co
 const reviewHref = '/reminders/?utm_source=brem-move'
 const importStorageKey = 'cardGenieReminderImport'
 
-const savedImportItems = () => {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(importStorageKey) || 'null')
-    return Array.isArray(saved) && saved.length ? saved : null
-  } catch {
-    return null
-  }
-}
+const savedImportItems = () => readSavedImport(sessionStorage.getItem(importStorageKey))?.items || null
 
 export default function ReminderMove() {
   useEffect(() => { document.title = 'Bring your dates with you | Card Genie' }, [])
@@ -63,15 +56,22 @@ export default function ReminderMove() {
     setPreview(null)
     setFileName('')
     if (!file) return
-    const text = await file.text()
+    let text = ''
+    try {
+      text = await file.text()
+    } catch {
+      setError('We could not open that file. Save it again, then choose it.')
+      return
+    }
     const next = readReminderFile(text)
-    if (!next || (next.dates === 0 && next.setAside === 0)) {
-      setError('That file needs a name and a date on each row. Use a Birthday Reminders file, or a spreadsheet saved as .csv.')
+    const problem = importFileError(next)
+    if (problem || !next) {
+      setError(problem)
       return
     }
     setFileName(file.name)
     setPreview(next)
-    try { sessionStorage.setItem(importStorageKey, JSON.stringify(next.items)) } catch { /* The reminders page can still read a new file. */ }
+    try { sessionStorage.setItem(importStorageKey, JSON.stringify(savedImportPayload(next))) } catch { /* The reminders page can still read a new file. */ }
   }
 
   const scrollTo = (id: string) => {
@@ -150,11 +150,11 @@ export default function ReminderMove() {
           />
         </label>
         <p className="welcome-bds-note">Note: If you can't select your bds file, <span className="welcome-bds-note-rest">rename it to a txt file</span></p>
-        {error && <p className="welcome-quick-error" role="alert">{error}</p>}
+        {error && <p className="welcome-quick-error" role="alert">{importErrorLines(error).map((line, index) => index ? <span className="welcome-bds-error-next" key={line}>{line}</span> : line)}</p>}
         {preview && <div className="welcome-bds-result" role="status">
           <p><strong>{preview.dates} {preview.dates === 1 ? 'date' : 'dates'} ready.</strong> {fileName}</p>
           {preview.names.length > 0 && <p>{preview.names.join(', ')}{preview.dates > preview.names.length ? ', and more.' : '.'}</p>}
-          {preview.setAside > 0 && <p>{preview.setAside} {preview.setAside === 1 ? 'row was' : 'rows were'} set aside. {preview.kind === 'sheet' ? 'Those were missing a name or a date.' : 'Those were test entries or one-time notes.'}</p>}
+          {preview.setAside > 0 && <p className="welcome-bds-skip">{importSkipMessage(preview.skipped)}</p>}
           {signedIn ? (
             <>
               <p>Review this list before it is saved.</p>

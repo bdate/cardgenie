@@ -16,6 +16,7 @@ test('a Birthday Reminders export counts yearly dates and sets the rest aside', 
   const preview = previewBremReminders(sample)
   assert.equal(preview.dates, 2)
   assert.equal(preview.setAside, 4)
+  assert.deepEqual(preview.skipped, { notes: 2, tests: 2, names: 0, dates: 0 })
   assert.deepEqual(preview.names, ['Dorie Wishmeyer', 'Ed Grenville & Ellie Grenville'])
 })
 
@@ -41,8 +42,21 @@ test('a Birthday Reminders year of 0 still keeps the month and day', () => {
   ].join('\n'))
   assert.equal(preview.dates, 2)
   assert.equal(preview.setAside, 1)
+  assert.deepEqual(preview.skipped, { notes: 1, tests: 0, names: 0, dates: 0 })
   assert.deepEqual(preview.items.map((item) => [item.name, item.occasion, item.month, item.day, item.year]), [
     ['Beth Miller', 'Birthday', 1, 3, null],
     ['Harriet Plissner & Howard Plissner', 'Anniversary', 6, 11, 2011],
   ])
+})
+
+test('a missing name or an unreadable date is counted separately', () => {
+  const preview = previewBremReminders([
+    'firstname\tlastname\tevent\tevent_date\tnickname\temail',
+    'Beth\tMiller\tBirthday\tJanuary 03, 0\tBeth M.\t',
+    '\t\tBirthday\tJanuary 04, 0\t\t',
+    'Arthur\tKalita\tBirthday\tnot a date\tArthur K.\t',
+  ].join('\n'))
+  assert.equal(preview.dates, 1)
+  assert.equal(preview.setAside, 2)
+  assert.deepEqual(preview.skipped, { notes: 0, tests: 0, names: 1, dates: 1 })
 })

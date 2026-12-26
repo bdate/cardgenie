@@ -150,7 +150,7 @@ export const previewReminderSheet = (text) => {
   const hasDate = index.date >= 0 || (index.month >= 0 && index.day >= 0)
   if (!hasName || !hasDate) return null
   const items = []
-  let setAside = 0
+  const skipped = { notes: 0, tests: 0, names: 0, dates: 0 }
   for (const row of table.slice(1)) {
     const named = cell(row, index.name).replace(/\s+/g, ' ')
     const name = (named || displayName(cell(row, index.first), cell(row, index.last))).slice(0, 80)
@@ -158,8 +158,12 @@ export const previewReminderSheet = (text) => {
     const month = fromDate?.month || monthNumber(cell(row, index.month))
     const day = fromDate?.day || Math.floor(Number(cell(row, index.day)))
     const year = yearNumber(cell(row, index.year)) || fromDate?.year || null
-    if (!name || !isRealMonthDay(month, day)) {
-      setAside += 1
+    if (!name) {
+      skipped.names += 1
+      continue
+    }
+    if (!isRealMonthDay(month, day)) {
+      skipped.dates += 1
       continue
     }
     items.push({
@@ -172,5 +176,6 @@ export const previewReminderSheet = (text) => {
       phone: cleanPhone(cell(row, index.phone)),
     })
   }
-  return { dates: items.length, setAside, names: items.slice(0, 4).map((item) => item.name), items }
+  const setAside = skipped.notes + skipped.tests + skipped.names + skipped.dates
+  return { dates: items.length, setAside, skipped, names: items.slice(0, 4).map((item) => item.name), items }
 }

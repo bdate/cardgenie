@@ -66,13 +66,25 @@ export const previewBremReminders = (text) => {
   if (!rows) return null
   const names = []
   const items = []
-  let setAside = 0
+  const skipped = { notes: 0, tests: 0, names: 0, dates: 0 }
   for (const row of rows) {
     const name = displayName(row)
     const match = cell(row, 'event_date').match(/^([A-Za-z]+) (\d{1,2}), (\d{1,4})$/)
     const occasion = keptEvents.get(cell(row, 'event').toLowerCase())
-    if (!name || !match || !occasion || isTestRow(row)) {
-      setAside += 1
+    if (isTestRow(row)) {
+      skipped.tests += 1
+      continue
+    }
+    if (!name) {
+      skipped.names += 1
+      continue
+    }
+    if (!occasion) {
+      skipped.notes += 1
+      continue
+    }
+    if (!match) {
+      skipped.dates += 1
       continue
     }
     const month = months[match[1].toLowerCase()]
@@ -80,7 +92,7 @@ export const previewBremReminders = (text) => {
     const yearNumber = Number(match[3])
     const year = yearNumber >= 1900 && yearNumber <= 2100 ? yearNumber : null
     if (!month || day < 1 || day > 31) {
-      setAside += 1
+      skipped.dates += 1
       continue
     }
     items.push({
@@ -94,5 +106,6 @@ export const previewBremReminders = (text) => {
     })
     if (names.length < 4) names.push(name)
   }
-  return { dates: items.length, setAside, names, items }
+  const setAside = skipped.notes + skipped.tests + skipped.names + skipped.dates
+  return { dates: items.length, setAside, skipped, names, items }
 }

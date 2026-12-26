@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { readReminderFile, type BremReminderItem } from './bremReminders'
+import { importErrorLines, importFileError, importSkipMessage, readReminderFile, readSavedImport, savedImportPayload, type BremReminderItem, type ImportSkipCounts } from './bremReminders'
 import { cardFirstName, sortReminders, remindersPlanFromPath } from './reminderPartner'
 import { readTrafficAttribution } from './trafficAttribution'
 import './Reminders.css'
@@ -201,6 +201,8 @@ export default function RemindersPanel({
   const [draft, setDraft] = useState(emptyDraft)
   const [editing, setEditing] = useState<string | null>(null)
   const [importItems, setImportItems] = useState<Array<BremReminderItem & { keep: boolean }> | null>(null)
+  const [importSkipped, setImportSkipped] = useState<ImportSkipCounts | null>(null)
+  const [importProblem, setImportProblem] = useState('')
   const [textConsent, setTextConsent] = useState(false)
   const [textDraft, setTextDraft] = useState<string | null>(null)
 
@@ -288,12 +290,11 @@ export default function RemindersPanel({
         if (!body.settingsSaved && browserZone && browserZone !== body.settings.timeZone) {
           void post('/api/reminders/settings', { ...body.settings, timeZone: browserZone, textConsent }, 'Saving')
         }
-        try {
-          const saved = JSON.parse(sessionStorage.getItem('cardGenieReminderImport') || 'null')
-          if (Array.isArray(saved) && saved.length) {
-            setImportItems(withChecks(body, sortReminders(saved)))
-          }
-        } catch { /* A new file can still be chosen. */ }
+        const saved = readSavedImport(sessionStorage.getItem('cardGenieReminderImport'))
+        if (saved) {
+          setImportItems(withChecks(body, sortReminders(saved.items)))
+          setImportSkipped(saved.skipped)
+        }
         if (paidReturn) void confirmPaidReturn()
       })
       .catch((caught) => { if (!gone) setError(caught instanceof Error ? caught.message : 'Unable to load reminders.') })
@@ -339,18 +340,26 @@ export default function RemindersPanel({
 
   const readFile = async (file: File | undefined) => {
     setError('')
+    setImportProblem('')
+    setImportSkipped(null)
     if (!file || !state) return
-    const parsed = readReminderFile(await file.text())
-    if (!parsed || (parsed.dates === 0 && parsed.setAside === 0)) {
-      setError('That file needs a name and a date on each row. Use a Birthday Reminders file, or a spreadsheet saved as .csv.')
+    let text = ''
+    try {
+      text = await file.text()
+    } catch {
+      setImportProblem('We could not open that file. Save it again, then choose it.')
+      return
+    }
+    const parsed = readReminderFile(text)
+    const problem = importFileError(parsed)
+    if (problem || !parsed) {
+      setImportProblem(problem)
       return
     }
     setImportItems(withChecks(state, sortReminders(parsed.items)))
-    setNotice(parsed.setAside
-      ? parsed.kind === 'sheet'
-        ? `${parsed.setAside} ${parsed.setAside === 1 ? 'row was' : 'rows were'} set aside. Those were missing a name or a date.`
-        : `${parsed.setAside} ${parsed.setAside === 1 ? 'row was' : 'rows were'} set aside. Those were test entries or one-time notes.`
-      : '')
+    setImportSkipped(parsed.skipped || null)
+    setNotice('')
+    try { sessionStorage.setItem('cardGenieReminderImport', JSON.stringify(savedImportPayload(parsed))) } catch { /* The review list is already on this page. */ }
   }
 
   const saveImport = async () => {
@@ -482,6 +491,7 @@ export default function RemindersPanel({
         <span className="reminders-plan-line">Refresh this page in a minute. Your dates stay saved.</span>
       </p>
     ) : notice ? <p className="reminders-notice" role="status">{notice}</p> : null}
+    {!importItems && importSkipMessage(importSkipped) ? <p className="reminders-import-note" role="status">{importSkipMessage(importSkipped)}</p> : null}
     {!state ? <p>Loading your dates…</p> : <>
       <div className="reminders-settings">
         <div className="reminders-group" id="email-reminders">
@@ -630,6 +640,7 @@ export default function RemindersPanel({
           </label>
           <button className="text-action-link reminders-sample" type="button" onClick={downloadSampleSheet}>sample spreadsheet</button>
         </div>
+        {importProblem && <p className="reminders-import-note" role="alert">{importErrorLines(importProblem).map((line, index) => index ? <span className="reminders-plan-line" key={line}>{line}</span> : line)}</p>}
         {importItems && (() => {
           const checked = importItems.filter((item) => item.keep).length
           const reserved = state.reminders.filter((row) => !row.paused && !importItems.some((item) => sameReminder(row, item))).length
@@ -647,6 +658,7 @@ export default function RemindersPanel({
                 </span>
               </p>
             )}
+            {importSkipMessage(importSkipped) && <p className="reminders-import-note" role="status">{importSkipMessage(importSkipped)}</p>}
             <p>
               {importItems.length} dates will be saved.
               <span className="reminders-plan-line">{cap > 0 ? `Check up to ${cap} to be reminded.` : `Your ${state.limit} reminders are already on.`}</span>
@@ -684,7 +696,7 @@ export default function RemindersPanel({
               </li>)}
             </ul>
             <button className="primary-button" type="button" aria-busy={savingDates || undefined} disabled={Boolean(busy)} onClick={() => void saveImport()}>{savingDates ? 'Saving…' : 'Save all these dates'}</button>
-            <button className="text-action-link" type="button" disabled={Boolean(busy)} onClick={() => { setImportItems(null); sessionStorage.removeItem('cardGenieReminderImport') }}>Cancel</button>
+            <button className="text-action-link" type="button" disabled={Boolean(busy)} onClick={() => { setImportItems(null); setImportSkipped(null); setImportProblem(''); sessionStorage.removeItem('cardGenieReminderImport') }}>Cancel</button>
           </>
         })()}
       </div>

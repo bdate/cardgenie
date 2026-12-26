@@ -16,6 +16,7 @@ test('a spreadsheet keeps a name and a date, and sets the rest aside', () => {
   const preview = previewReminderSheet(sheet)
   assert.equal(preview.dates, 4)
   assert.equal(preview.setAside, 1)
+  assert.deepEqual(preview.skipped, { notes: 0, tests: 0, names: 0, dates: 1 })
   assert.deepEqual(preview.items.map((item) => [item.name, item.occasion, item.month, item.day, item.year, item.email, item.phone]), [
     ['Mindy', 'Birthday', 3, 14, 1967, 'mindy@example.com', '9255550101'],
     ['Ed & Ellie', 'Anniversary', 6, 1, null, '', ''],
@@ -34,6 +35,18 @@ test('separate name and date columns are one reminder', () => {
     ['Ed Grenville & Ellie Grenville', 6, 1, 1994],
     ['Mindy Gaemi', 3, 14, null],
   ])
+})
+
+test('a spreadsheet row with no name is counted separately from a missing date', () => {
+  const preview = previewReminderSheet([
+    'Name,Occasion,Date',
+    'Mindy,Birthday,3/14/1967',
+    ',Birthday,3/15/1967',
+    'Jamie,Birthday,',
+  ].join('\n'))
+  assert.equal(preview.dates, 1)
+  assert.equal(preview.setAside, 2)
+  assert.deepEqual(preview.skipped, { notes: 0, tests: 0, names: 1, dates: 1 })
 })
 
 test('a Birthday Reminders file is read before a spreadsheet', () => {
