@@ -69,7 +69,7 @@ export const previewBremReminders = (text) => {
   let setAside = 0
   for (const row of rows) {
     const name = displayName(row)
-    const match = cell(row, 'event_date').match(/^([A-Za-z]+) (\d{1,2}), (\d{4})$/)
+    const match = cell(row, 'event_date').match(/^([A-Za-z]+) (\d{1,2}), (\d{1,4})$/)
     const occasion = keptEvents.get(cell(row, 'event').toLowerCase())
     if (!name || !match || !occasion || isTestRow(row)) {
       setAside += 1
@@ -77,7 +77,8 @@ export const previewBremReminders = (text) => {
     }
     const month = months[match[1].toLowerCase()]
     const day = Number(match[2])
-    const year = Number(match[3])
+    const yearNumber = Number(match[3])
+    const year = yearNumber >= 1900 && yearNumber <= 2100 ? yearNumber : null
     if (!month || day < 1 || day > 31) {
       setAside += 1
       continue

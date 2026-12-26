@@ -31,3 +31,18 @@ test('an import uses first and last name, not the nickname', () => {
 test('a file that is not a reminder export is refused', () => {
   assert.equal(previewBremReminders('hello\nthere'), null)
 })
+
+test('a Birthday Reminders year of 0 still keeps the month and day', () => {
+  const preview = previewBremReminders([
+    'firstname\tlastname\tevent\tevent_date\tnickname\temail',
+    'Beth\tMiller\tBirthday\tJanuary 03, 0\tBeth M.\t',
+    'Harriet:Howard\tPlissner:Plissner\tAnniversary\tJune 11, 2011\tHarriet & Howard\t',
+    'Custom Event\tProfile\tPassport renewal\tJanuary 10, 0\tCustom P.\t',
+  ].join('\n'))
+  assert.equal(preview.dates, 2)
+  assert.equal(preview.setAside, 1)
+  assert.deepEqual(preview.items.map((item) => [item.name, item.occasion, item.month, item.day, item.year]), [
+    ['Beth Miller', 'Birthday', 1, 3, null],
+    ['Harriet Plissner & Howard Plissner', 'Anniversary', 6, 11, 2011],
+  ])
+})
