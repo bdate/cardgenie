@@ -636,7 +636,7 @@ export default function RemindersPanel({
         <h4 className="reminders-import-title">Import your Reminders (bds, csv)</h4>
         <div className="reminders-file-row">
           <label className="secondary-button reminders-file">Choose your file
-            <input type="file" accept=".bds,.txt,.csv,text/plain,text/csv" onChange={(event) => { void readFile(event.target.files?.[0]); event.target.value = '' }} />
+            <input type="file" onChange={(event) => { void readFile(event.target.files?.[0]); event.target.value = '' }} />
           </label>
           <button className="text-action-link reminders-sample" type="button" onClick={downloadSampleSheet}>sample spreadsheet</button>
         </div>

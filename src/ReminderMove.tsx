@@ -145,11 +145,9 @@ export default function ReminderMove() {
           Choose your file
           <input
             type="file"
-            accept=".bds,.txt,.csv,text/plain,text/csv"
             onChange={event => { void readFile(event.target.files?.[0]) }}
           />
         </label>
-        <p className="welcome-bds-note">Note: If you can't select your bds file, <span className="welcome-bds-note-rest">rename it to a txt file</span></p>
         {error && <p className="welcome-quick-error" role="alert">{importErrorLines(error).map((line, index) => index ? <span className="welcome-bds-error-next" key={line}>{line}</span> : line)}</p>}
         {preview && <div className="welcome-bds-result" role="status">
           <p><strong>{preview.dates} {preview.dates === 1 ? 'date' : 'dates'} ready.</strong> {fileName}</p>
