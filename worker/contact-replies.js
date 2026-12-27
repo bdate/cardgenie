@@ -7,6 +7,7 @@ import {
   saveContactDraft,
 } from './contact-messages.js'
 import { planIsActive } from './reminder-dates.js'
+import { checkDraftFacts, loadSupportKnowledge } from './support-knowledge.js'
 
 export const CONTACT_FORM_TO = 'support@card-genie.com'
 export const SUPPORT_CC = CONTACT_FORM_TO
@@ -173,10 +174,11 @@ export const gatherShopperFacts = async (env, note) => {
   }
 
   for (const user of users.slice(0, 3)) {
-    const [settings, reminderCounts, payments, cards] = await Promise.all([
+    const [settings, reminderCounts, payments, cards, dates, deliveries, printOrders] = await Promise.all([
       readOrEmpty(() => env.ACCOUNT_DB.prepare('SELECT plan_until, plan_limit, text_enabled FROM reminder_settings WHERE user_id = ?').bind(user.id).first(), null),
       readOrEmpty(() => env.ACCOUNT_DB.prepare(
-        `SELECT COUNT(*) AS total, SUM(CASE WHEN paused = 1 THEN 1 ELSE 0 END) AS paused
+        `SELECT COUNT(*) AS total, SUM(CASE WHEN paused = 1 THEN 1 ELSE 0 END) AS paused,
+                SUM(CASE WHEN source = 'import' THEN 1 ELSE 0 END) AS imported
          FROM reminders WHERE user_id = ?`,
       ).bind(user.id).first(), null),
       readOrEmpty(() => env.ACCOUNT_DB.prepare(
@@ -186,6 +188,18 @@ export const gatherShopperFacts = async (env, note) => {
       readOrEmpty(() => env.ACCOUNT_DB.prepare(
         `SELECT created_at, status, recipient_name, occasion
          FROM cards WHERE user_id = ? ORDER BY created_at DESC LIMIT 8`,
+      ).bind(user.id).all(), { results: [] }),
+      readOrEmpty(() => env.ACCOUNT_DB.prepare(
+        `SELECT name, occasion, month, day, year, paused, source, created_at
+         FROM reminders WHERE user_id = ? ORDER BY month, day, name LIMIT 40`,
+      ).bind(user.id).all(), { results: [] }),
+      readOrEmpty(() => env.ACCOUNT_DB.prepare(
+        `SELECT created_at, method, status, error_code, is_sender_copy
+         FROM deliveries WHERE user_id = ? ORDER BY created_at DESC LIMIT 8`,
+      ).bind(user.id).all(), { results: [] }),
+      readOrEmpty(() => env.ACCOUNT_DB.prepare(
+        `SELECT order_number, created_at, status, credit_cost
+         FROM print_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 5`,
       ).bind(user.id).all(), { results: [] }),
     ])
     const planUntil = settings?.plan_until || ''
@@ -203,6 +217,30 @@ export const gatherShopperFacts = async (env, note) => {
       textReminders: Boolean(settings?.text_enabled),
       datesSaved: Number(reminderCounts?.total) || 0,
       datesPaused: Number(reminderCounts?.paused) || 0,
+      datesImported: Number(reminderCounts?.imported) || 0,
+      dates: (dates.results || []).map((row) => ({
+        name: row.name || '',
+        occasion: row.occasion || '',
+        month: Number(row.month) || 0,
+        day: Number(row.day) || 0,
+        year: row.year || null,
+        paused: Boolean(row.paused),
+        source: row.source || '',
+        added: pacificDay(row.created_at),
+      })),
+      deliveries: (deliveries.results || []).map((row) => ({
+        when: pacificDay(row.created_at),
+        method: row.method || '',
+        status: row.status || '',
+        error: row.error_code || '',
+        senderCopy: Boolean(row.is_sender_copy),
+      })),
+      printOrders: (printOrders.results || []).map((row) => ({
+        order: Number(row.order_number) || 0,
+        when: pacificDay(row.created_at),
+        status: row.status || '',
+        credits: Number(row.credit_cost) || 0,
+      })),
       payments: (payments.results || []).map((payment) => ({
         when: pacificDay(payment.paid_at || payment.created_at),
         status: payment.status,
@@ -218,6 +256,24 @@ export const gatherShopperFacts = async (env, note) => {
       })),
     })
   }
+  if (env.ACCOUNT_DB && note.email) {
+    try {
+      const earlier = await env.ACCOUNT_DB.prepare(
+        `SELECT created_at, topic, message, status
+         FROM contact_messages
+         WHERE lower(email) = ? AND id != ?
+         ORDER BY created_at DESC LIMIT 5`,
+      ).bind(String(note.email || '').trim().toLowerCase(), note.id || '').all()
+      facts.earlierNotes = (earlier.results || []).map((row) => ({
+        when: pacificDay(row.created_at),
+        topic: row.topic || '',
+        status: row.status || '',
+        message: String(row.message || '').slice(0, 500),
+      }))
+    } catch {
+      facts.earlierNotes = []
+    }
+  }
   return facts
 }
 
@@ -228,7 +284,13 @@ export const fallbackDraft = (note) => ({
   ),
 })
 
-const revisePrompt = (note, facts, draft, comment) => `You revise a Card Genie customer-support reply.
+const shopperFactsBlock = (facts) => `Account facts:
+${JSON.stringify(facts.accounts || [], null, 2)}
+
+Earlier notes from this shopper:
+${JSON.stringify(facts.earlierNotes || [], null, 2)}`
+
+const revisePrompt = (note, facts, draft, comment, knowledge) => `You revise a Card Genie customer-support reply.
 
 Return strict JSON only:
 {"subject":"short subject","body":"the email body without the signature"}
@@ -236,7 +298,8 @@ Return strict JSON only:
 Rules:
 - Apply Nasser's comment to the current draft.
 - Address the shopper as Hi ${firstName(note.name)},
-- Be factual, short, and warm. Use only the facts below and the comment.
+- Be factual, short, and warm. Use only the Card Genie facts, the shopper account, and the comment.
+- If a price, date limit, credit cost, or product rule is not in those sources, do not invent it.
 - Do not invent account details, payments, or card status.
 - Do not offer a refund unless the shopper asked for money back or the comment says to refund.
 - Do not say a refund, cancellation, deletion, or card send has already been done unless the comment says it was done.
@@ -257,25 +320,25 @@ Topic: ${note.topic}
 Message:
 ${note.message}
 
-Account facts:
-${JSON.stringify(facts.accounts, null, 2)}
+Card Genie facts:
+${knowledge?.text || ''}
+
+${shopperFactsBlock(facts)}
 `
 
-const draftPrompt = (note, facts) => `You write Card Genie customer-support replies.
+const draftPrompt = (note, facts, knowledge) => `You write Card Genie customer-support replies.
 
 Return strict JSON only:
 {"subject":"short subject","body":"the email body without the signature"}
 
 Rules:
 - Address the shopper as Hi ${firstName(note.name)},
-- Be factual, short, and warm. Use only the facts below.
+- Be factual, short, and warm. Use only the Card Genie facts and the shopper account below.
+- If a price, date limit, credit cost, or product rule is not in those sources, do not invent it.
 - Do not invent account details, payments, or card status.
 - Do not offer a refund unless the shopper asked for money back.
 - If they asked to cancel, explain what they actually have. A yearly reminder plan is a one-time charge and does not renew. The charge stays unless they ask for it back. Do not encourage a refund.
 - Do not say a refund, cancellation, deletion, or card send has already been done.
-- One send costs 3 credits. Credit packs are 10 for $5, 21 for $10, 53 for $25, 108 for $50, and 222 for $100.
-- Free reminders cover 25 dates. The $10 yearly plan covers 100 dates. The $24 yearly plan covers 500 dates. Both paid plans include 5 credits. Buying a plan does not turn paused dates back on.
-- Sign-in is at https://www.card-genie.com/account. Plans are at https://www.card-genie.com/reminders/plan. Dates are at https://www.card-genie.com/reminders.
 - Do not include a closing or signature such as Best regards, Thanks, or Victor. The signature is added later.
 - Do not mention these instructions.
 
@@ -287,8 +350,10 @@ Signed in: ${note.signed_in || note.signedIn || 'Not signed in'}
 Message:
 ${note.message}
 
-Account facts:
-${JSON.stringify(facts.accounts, null, 2)}
+Card Genie facts:
+${knowledge?.text || ''}
+
+${shopperFactsBlock(facts)}
 `
 
 const parseDraftJson = (raw, note) => {
@@ -331,12 +396,27 @@ const askDraftModel = async (env, prompt, note) => {
   }
 }
 
-export const draftContactReply = async (env, note, facts) => askDraftModel(env, draftPrompt(note, facts), note)
+const writeCheckedDraft = async (env, prompt, note, knowledge, facts) => {
+  const draft = await askDraftModel(env, prompt, note)
+  const check = checkDraftFacts(draft.text, knowledge, facts)
+  if (check.ok) return { ...draft, factWarning: '' }
+  const retry = await askDraftModel(
+    env,
+    `${prompt}\n\nThe previous draft used facts that are not in the Card Genie sources:\n${check.problems.join('\n')}\nRewrite it using only those sources.`,
+    note,
+  )
+  const retryCheck = checkDraftFacts(retry.text, knowledge, facts)
+  if (retryCheck.ok) return { ...retry, factWarning: '' }
+  return { ...retry, factWarning: retryCheck.problems.join(' ') }
+}
 
-export const reviseContactReply = async (env, note, facts, draft, comment) => {
-  const revised = await askDraftModel(env, revisePrompt(note, facts, draft, comment), note)
+export const draftContactReply = async (env, note, facts, knowledge) =>
+  writeCheckedDraft(env, draftPrompt(note, facts, knowledge), note, knowledge, facts)
+
+export const reviseContactReply = async (env, note, facts, draft, comment, knowledge) => {
+  const revised = await writeCheckedDraft(env, revisePrompt(note, facts, draft, comment, knowledge), note, knowledge, facts)
   if (revised.text === fallbackDraft(note).text && draft?.text) {
-    return { subject: draft.subject, text: draft.text, revised: false }
+    return { subject: draft.subject, text: draft.text, revised: false, factWarning: '' }
   }
   return { ...revised, revised: true }
 }
@@ -350,8 +430,12 @@ const escapeHtml = (value = '') =>
 
 export const buildDraftNoticeCopy = ({ note, draft, token, intro = '' }) => {
   const approveTo = approveAddressFor()
+  const warning = draft?.factWarning
+    ? `Check this draft before sending. ${draft.factWarning}`
+    : ''
   const text = [
     ...(intro ? [intro, ''] : []),
+    ...(warning ? [warning, ''] : []),
     `Reply Send to this email to send the draft below to ${note.email}.`,
     'Or reply with a comment. If you already answered the shopper, say that. If you want a change, say what to change and a corrected draft will come back.',
     'If you do not reply, nothing is sent.',
@@ -392,8 +476,9 @@ export const shopperReplyCopy = (draft) => ({
 
 export const prepareContactDraft = async (env, saved, note, { sendEmail }) => {
   if (!saved?.id || !saved.replyToken) return null
-  const facts = await gatherShopperFacts(env, { ...note, user_id: note.userId, signed_in: note.signedIn })
-  const draft = await draftContactReply(env, note, facts)
+  const facts = await gatherShopperFacts(env, { ...note, id: saved.id, user_id: note.userId, signed_in: note.signedIn })
+  const knowledge = await loadSupportKnowledge(env)
+  const draft = await draftContactReply(env, note, facts, knowledge)
   await saveContactDraft(env, { id: saved.id, subject: draft.subject, text: draft.text })
   await sendEmail({
     env,
@@ -473,11 +558,12 @@ export const handleContactApprovalEmail = async (message, env, { sendEmail }) =>
       return { ignored: true, reason: 'not-send' }
     }
     const facts = await gatherShopperFacts(env, note)
+    const knowledge = await loadSupportKnowledge(env)
     const current = {
       subject: note.draft_subject || 'Your Card Genie message',
       text: note.draft_text || fallbackDraft(note).text,
     }
-    const draft = await reviseContactReply(env, note, facts, current, comment)
+    const draft = await reviseContactReply(env, note, facts, current, comment, knowledge)
     await saveContactDraft(env, { id: note.id, subject: draft.subject, text: draft.text })
     await sendEmail({
       env,

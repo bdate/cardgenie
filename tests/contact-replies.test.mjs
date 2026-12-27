@@ -91,6 +91,113 @@ test('copies support and keeps the Victor signature on the shopper email', () =>
   assert.match(copy.text, /Regards,\nVictor - Card Genie Support Team$/)
 })
 
+test('a draft with invented yearly prices is rewritten before it is saved', async () => {
+  const env = { ACCOUNT_DB: database(), OPENAI_API_KEY: 'test-key' }
+  const saved = await saveContactMessage(env, {
+    name: 'Aharon Subar',
+    email: 'subara1836@gmail.com',
+    topic: 'General questions',
+    message: 'Can I use your site for free to send myself birthday reminders?',
+    signedIn: 'Not signed in',
+  })
+  await saveContactDraft(env, {
+    id: saved.id,
+    subject: 'Using Card Genie for Reminders',
+    text: withSupportSignature('Hi Aharon,\n\nYes, reminders can be free.'),
+  })
+
+  const originalFetch = globalThis.fetch
+  let openaiCalls = 0
+  globalThis.fetch = async (url) => {
+    if (!String(url).includes('api.openai.com')) return { ok: false }
+    openaiCalls += 1
+    const body = openaiCalls === 1
+      ? 'Hi Aharon,\n\nOur plan allows for 100 reminders at $29.99 per year or 500 reminders at $99.99 per year.'
+      : 'Hi Aharon,\n\nFree reminders cover up to 25 dates. The $10 yearly plan covers 100 dates. The $24 yearly plan covers 500 dates.'
+    return {
+      ok: true,
+      json: async () => ({
+        output_text: JSON.stringify({ subject: 'Using Card Genie for Reminders', body }),
+      }),
+    }
+  }
+
+  try {
+    await handleContactApprovalEmail({
+      from: 'nasser@gcuniverse.com',
+      to: 'approve@reply.card-genie.com',
+      headers: { get: () => `Re: Draft reply for Aharon [${saved.replyToken}]` },
+      raw: new TextEncoder().encode('Please rewrite this with the current reminder prices.'),
+      setReject() {},
+    }, env, {
+      sendEmail: async () => {},
+    })
+    assert.equal(openaiCalls, 2)
+    const row = await getContactMessageByToken(env, saved.replyToken)
+    assert.match(row.draft_text, /\$10 yearly plan covers 100 dates/)
+    assert.equal(row.draft_text.includes('$29.99'), false)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('a comment rewrite is given the same Card Genie prices as the first draft', async () => {
+  const env = { ACCOUNT_DB: database(), OPENAI_API_KEY: 'test-key', PUBLIC_APP_URL: 'https://www.card-genie.com' }
+  const saved = await saveContactMessage(env, {
+    name: 'Aharon Subar',
+    email: 'subara1836@gmail.com',
+    topic: 'General questions',
+    message: 'Can I use your site for free to send myself birthday reminders?',
+    signedIn: 'Not signed in',
+  })
+  await saveContactDraft(env, {
+    id: saved.id,
+    subject: 'Using Card Genie for Reminders',
+    text: withSupportSignature('Hi Aharon,\n\nThe yearly plans are $29.99 and $99.99.'),
+  })
+
+  const originalFetch = globalThis.fetch
+  let prompt = ''
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).includes('api.openai.com')) {
+      prompt = String(options.body || '')
+      return {
+        ok: true,
+        json: async () => ({
+          output_text: JSON.stringify({
+            subject: 'Using Card Genie for Reminders',
+            body: 'Hi Aharon,\n\nFree reminders cover up to 25 dates. The $10 yearly plan covers 100 dates. The $24 yearly plan covers 500 dates.',
+          }),
+        }),
+      }
+    }
+    return {
+      ok: String(url).endsWith('/faq/'),
+      text: async () => '<p>$10 per year covers 100 dates. $24 per year covers 500 dates.</p>',
+    }
+  }
+
+  try {
+    await handleContactApprovalEmail({
+      from: 'nasser@gcuniverse.com',
+      to: 'approve@reply.card-genie.com',
+      headers: { get: () => `Re: Draft reply for Aharon [${saved.replyToken}]` },
+      raw: new TextEncoder().encode('Those prices are incorrect. It is $10 and $24 per year.'),
+      setReject() {},
+    }, env, {
+      sendEmail: async () => {},
+    })
+    assert.match(prompt, /\$10 yearly plan covers 100 dates/)
+    assert.match(prompt, /\$24 yearly plan covers 500 dates/)
+    assert.match(prompt, /\$10 per year covers 100 dates/)
+    const row = await getContactMessageByToken(env, saved.replyToken)
+    assert.match(row.draft_text, /\$10 yearly plan covers 100 dates/)
+    assert.equal(row.draft_text.includes('$29.99'), false)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
 test('a comment rewrites the draft and does not email the shopper', async () => {
   const env = { ACCOUNT_DB: database(), OPENAI_API_KEY: 'test-key' }
   const saved = await saveContactMessage(env, {
