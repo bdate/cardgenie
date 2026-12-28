@@ -4364,10 +4364,10 @@ const OTP_FAILED_TRIES_PER_DAY = 10
 const THANK_YOU_LIMITS = [{ max: 5, seconds: HOUR }]
 const TESTIMONIAL_LIMITS = [{ max: 5, seconds: HOUR }, { max: 20, seconds: DAY }]
 const RECIPIENT_PRINT_LIMITS = [{ max: 10, seconds: HOUR }, { max: 30, seconds: DAY }]
-// Normal days: under ~20 covers and ~15 sign-in codes in total.
+// Normal days: under ~20 covers. Busy reminder days can ask for about 50 sign-in codes.
 const DAILY_VOLUME_ALERTS = {
   generate: { label: 'card covers created', alertAt: 100, pauseAt: 300 },
-  otp: { label: 'sign-in codes requested', alertAt: 50, pauseAt: 200 },
+  otp: { label: 'sign-in codes requested', alertAt: 100, pauseAt: 200 },
 }
 const SAFETY_ALERT_EMAIL = 'support@card-genie.com'
 const ANON_REVISION_LIMIT_MESSAGE =
