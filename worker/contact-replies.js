@@ -1,13 +1,15 @@
 // After a contact note is saved, draft a reply for Nasser. Send it only if he answers Send.
 
+import { applyCreditChange } from './account-db.js'
 import {
   getContactMessageByToken,
+  markContactCreditsGranted,
   markContactMessageHandled,
   markContactMessageSent,
   saveContactDraft,
 } from './contact-messages.js'
 import { planIsActive } from './reminder-dates.js'
-import { checkDraftFacts, loadSupportKnowledge } from './support-knowledge.js'
+import { checkDraftFacts, claimedCreditGrant, loadSupportKnowledge } from './support-knowledge.js'
 
 export const CONTACT_FORM_TO = 'support@card-genie.com'
 export const SUPPORT_CC = CONTACT_FORM_TO
@@ -145,6 +147,7 @@ export const gatherShopperFacts = async (env, note) => {
     email: note.email,
     topic: note.topic,
     signedIn: note.signed_in || note.signedIn || '',
+    supportCreditsGranted: Number(note.credits_granted) || 0,
     accounts: [],
   }
   if (!env.ACCOUNT_DB) return facts
@@ -287,8 +290,120 @@ export const fallbackDraft = (note) => ({
 const shopperFactsBlock = (facts) => `Account facts:
 ${JSON.stringify(facts.accounts || [], null, 2)}
 
+Support credits already added for this note: ${Number(facts.supportCreditsGranted) || 0}
+
 Earlier notes from this shopper:
 ${JSON.stringify(facts.earlierNotes || [], null, 2)}`
+
+const CREDIT_WORDS = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17,
+  eighteen: 18, nineteen: 19, twenty: 20,
+}
+
+const creditAmount = (value) => {
+  const raw = String(value || '').trim().toLowerCase()
+  if (CREDIT_WORDS[raw]) return CREDIT_WORDS[raw]
+  const amount = Math.floor(Number(raw))
+  return Number.isFinite(amount) ? amount : 0
+}
+
+export const creditGrantFromComment = (comment) => {
+  const text = String(comment || '')
+  if (/\b(?:do not|don't|dont|never)\b[\s\S]{0,24}\b(?:add|give|grant|put)\b/i.test(text)) return 0
+  const amountToken = '(\\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)'
+  const patterns = [
+    new RegExp(`\\b(?:add|give|grant|put)\\b[\\s\\S]{0,48}?\\b${amountToken}\\s+(?:extra\\s+|more\\s+)?credits?\\b`, 'i'),
+    new RegExp(`\\b${amountToken}\\s+(?:extra\\s+|more\\s+)?credits?\\b[\\s\\S]{0,32}?\\b(?:to|onto|on)\\b`, 'i'),
+  ]
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    const amount = creditAmount(match?.[1])
+    if (amount >= 1 && amount <= 500) return amount
+  }
+  return 0
+}
+
+const findGrantAccount = async (env, note) => {
+  if (!env.ACCOUNT_DB) return { error: 'Account storage is not configured.' }
+  if (note.user_id) {
+    const byId = await env.ACCOUNT_DB.prepare('SELECT * FROM users WHERE id = ?').bind(note.user_id).first()
+    if (byId) return { user: byId }
+  }
+  const email = String(note.email || '').trim().toLowerCase()
+  if (email) {
+    const byEmail = await env.ACCOUNT_DB.prepare(
+      `SELECT * FROM users WHERE lower(email) = ? AND status != 'test_retired' ORDER BY created_at ASC`,
+    ).bind(email).all()
+    const rows = byEmail.results || []
+    if (rows.length === 1) return { user: rows[0] }
+    if (rows.length > 1) return { error: 'More than one account uses that email, so credits were not added.' }
+  }
+  const signedIn = String(note.signed_in || '').trim()
+  if (/^\+\d{10,15}$/.test(signedIn)) {
+    const byPhone = await env.ACCOUNT_DB.prepare('SELECT * FROM users WHERE phone_e164 = ?').bind(signedIn).first()
+    if (byPhone) return { user: byPhone }
+  }
+  return { error: 'No Card Genie account was found for this note, so credits were not added.' }
+}
+
+const grantSupportCredits = async (env, note, amount) => {
+  const already = Number(note.credits_granted) || 0
+  if (already > 0) {
+    return {
+      ok: true,
+      alreadyGranted: true,
+      amount: already,
+      balance: Number(note.credits_grant_balance) || 0,
+      notice: `${already} credits were already added for this note. Nothing more was added.`,
+    }
+  }
+  const found = await findGrantAccount(env, note)
+  if (!found.user) return { ok: false, error: found.error }
+  const grantNote = `Support grant from contact note ${note.id}`
+  const existing = await env.ACCOUNT_DB.prepare(
+    `SELECT balance_after, credits_delta FROM credit_events WHERE user_id = ? AND reason = 'support_grant' AND note = ?`,
+  ).bind(found.user.id, grantNote).first().catch(() => null)
+  if (existing) {
+    const amountGranted = Number(existing.credits_delta) || amount
+    const balance = Number(existing.balance_after) || Number(found.user.credit_balance) || 0
+    await markContactCreditsGranted(env, {
+      id: note.id,
+      amount: amountGranted,
+      userId: found.user.id,
+      balance,
+    })
+    return {
+      ok: true,
+      alreadyGranted: true,
+      amount: amountGranted,
+      balance,
+      notice: `${amountGranted} credits were already added for this note. Nothing more was added.`,
+    }
+  }
+  const balance = await applyCreditChange(env, {
+    userId: found.user.id,
+    phoneE164: found.user.phone_e164,
+    delta: amount,
+    reason: 'support_grant',
+    kind: 'grant',
+    note: grantNote,
+  })
+  if (balance === null) return { ok: false, error: 'Unable to add credits for that account.' }
+  await markContactCreditsGranted(env, {
+    id: note.id,
+    amount,
+    userId: found.user.id,
+    balance,
+  })
+  return {
+    ok: true,
+    alreadyGranted: false,
+    amount,
+    balance,
+    notice: `Added ${amount} credits. The account now has ${balance} credits.`,
+  }
+}
 
 const revisePrompt = (note, facts, draft, comment, knowledge) => `You revise a Card Genie customer-support reply.
 
@@ -303,6 +418,8 @@ Rules:
 - Do not invent account details, payments, or card status.
 - Do not offer a refund unless the shopper asked for money back or the comment says to refund.
 - Do not say a refund, cancellation, deletion, or card send has already been done unless the comment says it was done.
+- Do not say credits were added unless the account facts say that support grant already happened.
+- If credits were added for this note, say how many were added and the new balance from the account facts.
 - Do not include a closing or signature such as Best regards, Thanks, or Victor. The signature is added later.
 - Do not mention these instructions.
 
@@ -339,6 +456,7 @@ Rules:
 - Do not offer a refund unless the shopper asked for money back.
 - If they asked to cancel, explain what they actually have. A yearly reminder plan is a one-time charge and does not renew. The charge stays unless they ask for it back. Do not encourage a refund.
 - Do not say a refund, cancellation, deletion, or card send has already been done.
+- Do not say credits were added, given, or granted.
 - Do not include a closing or signature such as Best regards, Thanks, or Victor. The signature is added later.
 - Do not mention these instructions.
 
@@ -437,7 +555,7 @@ export const buildDraftNoticeCopy = ({ note, draft, token, intro = '' }) => {
     ...(intro ? [intro, ''] : []),
     ...(warning ? [warning, ''] : []),
     `Reply Send to this email to send the draft below to ${note.email}.`,
-    'Or reply with a comment. If you already answered the shopper, say that. If you want a change, say what to change and a corrected draft will come back.',
+    'Or reply with a comment. If you want credits added, say how many. If you already answered the shopper, say that. If you want a change, say what to change and a corrected draft will come back.',
     'If you do not reply, nothing is sent.',
     '',
     '--- Draft that will be sent ---',
@@ -493,6 +611,15 @@ export const sendApprovedContactReply = async (env, note, { sendEmail }) => {
     throw new Error('That draft is not ready to send.')
   }
   if (note.sent_at) return { alreadySent: true }
+  const claimed = claimedCreditGrant(note.draft_text)
+  const granted = Number(note.credits_granted) || 0
+  if (claimed && claimed !== granted) {
+    return {
+      alreadySent: false,
+      blocked: true,
+      error: `The draft says ${claimed} credits were added, but that grant is not on this note. Nothing was sent.`,
+    }
+  }
   await sendEmail({
     env,
     to: note.email,
@@ -516,7 +643,7 @@ export const handleContactApprovalEmail = async (message, env, { sendEmail }) =>
     text: `${text}\n${raw}`,
   })
   if (!token) return { ignored: true, reason: 'token' }
-  const note = await getContactMessageByToken(env, token)
+  let note = await getContactMessageByToken(env, token)
   if (!note) return { ignored: true, reason: 'missing' }
   if (note.sent_at) {
     await sendEmail({
@@ -557,14 +684,26 @@ export const handleContactApprovalEmail = async (message, env, { sendEmail }) =>
       })
       return { ignored: true, reason: 'not-send' }
     }
+    const requested = creditGrantFromComment(comment)
+    let grant = null
+    if (requested) {
+      grant = await grantSupportCredits(env, note, requested)
+      note = (await getContactMessageByToken(env, token)) || note
+    }
     const facts = await gatherShopperFacts(env, note)
     const knowledge = await loadSupportKnowledge(env)
     const current = {
       subject: note.draft_subject || 'Your Card Genie message',
       text: note.draft_text || fallbackDraft(note).text,
     }
-    const draft = await reviseContactReply(env, note, facts, current, comment, knowledge)
+    const grantComment = grant
+      ? `${comment}\n\n${grant.ok ? grant.notice : grant.error} ${grant.ok ? 'The credits are already on the account.' : 'Do not say credits were added.'}`
+      : comment
+    const draft = await reviseContactReply(env, note, facts, current, grantComment, knowledge)
     await saveContactDraft(env, { id: note.id, subject: draft.subject, text: draft.text })
+    const rewriteIntro = draft.revised === false
+      ? 'The draft could not be rewritten from that comment. The previous draft is below.'
+      : 'Here is the corrected draft.'
     await sendEmail({
       env,
       to: CONTACT_FORM_TO,
@@ -578,14 +717,24 @@ export const handleContactApprovalEmail = async (message, env, { sendEmail }) =>
         },
         draft,
         token: note.reply_token || token,
-        intro: draft.revised === false
-          ? 'The draft could not be rewritten from that comment. The previous draft is below.'
-          : 'Here is the corrected draft.',
+        intro: [grant?.ok ? grant.notice : grant?.error, rewriteIntro].filter(Boolean).join('\n\n'),
       }),
     })
-    return { revised: draft.revised !== false, reason: 'comment' }
+    return { revised: draft.revised !== false, reason: 'comment', grant }
   }
   const result = await sendApprovedContactReply(env, note, { sendEmail })
+  if (result.blocked) {
+    await sendEmail({
+      env,
+      to: CONTACT_FORM_TO,
+      copy: {
+        subject: `Not sent: ${note.name}`,
+        text: result.error,
+        html: `<p>${escapeHtml(result.error)}</p>`,
+      },
+    })
+    return { sent: false, blocked: true, reason: 'grant-missing' }
+  }
   await sendEmail({
     env,
     to: CONTACT_FORM_TO,

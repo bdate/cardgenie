@@ -50,7 +50,8 @@ export const supportBrief = (now = Date.now()) => `Product rules that support re
 - Revising the cover, or having Genie rewrite the inside message, costs 1 credit. Editing the message yourself is free.
 - A printed card mailed by USPS is $5 and uses 10 credits.
 - Sign-in is at https://www.card-genie.com/account. There is no password. Plans are at https://www.card-genie.com/reminders/plan. Dates are at https://www.card-genie.com/reminders. Help is at https://www.card-genie.com/faq/.
-- If a needed fact is not in these rules, the live pages, or the shopper account, do not invent it.`
+- If a needed fact is not in these rules, the live pages, or the shopper account, do not invent it.
+- Do not say credits were added, given, or granted unless the account facts say that support grant already happened.`
 
 const pageOrigin = (env) => String(env?.PUBLIC_APP_URL || 'https://www.card-genie.com').replace(/\/$/, '')
 
@@ -134,5 +135,24 @@ export const checkDraftFacts = (text, knowledge, facts = {}) => {
   for (const count of counted(text, 'credits?')) {
     if (!allowedCredits.has(count)) problems.push(`${count} credits is not a Card Genie credit amount in the support sources.`)
   }
+  const claimedGrant = claimedCreditGrant(text)
+  const granted = Number(facts.supportCreditsGranted) || 0
+  if (claimedGrant && claimedGrant !== granted) {
+    problems.push(`The draft says ${claimedGrant} credits were added, but that grant is not on this note.`)
+  }
   return { ok: problems.length === 0, problems }
+}
+
+export const claimedCreditGrant = (text) => {
+  const source = String(text || '')
+  const patterns = [
+    /\b(?:i(?:'ve| have)|we(?:'ve| have)|i|we)\s+(?:just\s+)?(?:added|gave|granted)\s+(\d+)\s+(?:extra\s+)?credits?\b/i,
+    /\b(\d+)\s+(?:extra\s+)?credits?\s+(?:have been|were|was)\s+added\b/i,
+    /\badded\s+(\d+)\s+(?:extra\s+)?credits?\s+to\s+(?:your|the)\s+account\b/i,
+  ]
+  for (const pattern of patterns) {
+    const match = source.match(pattern)
+    if (match) return Number(match[1]) || 0
+  }
+  return 0
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   checkDraftFacts,
+  claimedCreditGrant,
   htmlToText,
   loadSupportKnowledge,
   supportBrief,
@@ -55,5 +56,16 @@ test('flags a draft that invents yearly prices', () => {
     knowledge,
     { accounts: [] },
   )
+  assert.equal(good.ok, true)
+})
+
+test('flags a draft that says credits were added before the grant happened', () => {
+  const knowledge = { text: supportBrief() }
+  const text = "Hi Joanna,\n\nI've added 5 credits to your account."
+  assert.equal(claimedCreditGrant(text), 5)
+  const bad = checkDraftFacts(text, knowledge, { accounts: [{ credits: 5 }], supportCreditsGranted: 0 })
+  assert.equal(bad.ok, false)
+  assert.match(bad.problems.join(' '), /5 credits were added/)
+  const good = checkDraftFacts(text, knowledge, { accounts: [{ credits: 10 }], supportCreditsGranted: 5 })
   assert.equal(good.ok, true)
 })

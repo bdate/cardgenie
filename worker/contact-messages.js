@@ -35,6 +35,10 @@ export const ensureContactMessages = async (db) => {
       await addColumn(db, 'ALTER TABLE contact_messages ADD COLUMN answered_at TEXT')
       await addColumn(db, 'ALTER TABLE contact_messages ADD COLUMN sent_at TEXT')
       await addColumn(db, 'ALTER TABLE contact_messages ADD COLUMN status TEXT')
+      await addColumn(db, 'ALTER TABLE contact_messages ADD COLUMN credits_granted INTEGER')
+      await addColumn(db, 'ALTER TABLE contact_messages ADD COLUMN credits_granted_at TEXT')
+      await addColumn(db, 'ALTER TABLE contact_messages ADD COLUMN credits_grant_user_id TEXT')
+      await addColumn(db, 'ALTER TABLE contact_messages ADD COLUMN credits_grant_balance INTEGER')
     })().catch((error) => {
       ready.delete(db)
       throw error
@@ -79,7 +83,8 @@ export const listContactMessages = async (env, { limit = 50 } = {}) => {
   const cap = Math.min(100, Math.max(1, Math.floor(Number(limit) || 50)))
   const result = await env.ACCOUNT_DB.prepare(
     `SELECT id, created_at, name, email, topic, message, signed_in, user_id, card_id, page, browser, country,
-            draft_subject, draft_text, draft_created_at, answered_at, sent_at, status
+            draft_subject, draft_text, draft_created_at, answered_at, sent_at, status,
+            credits_granted, credits_granted_at, credits_grant_user_id, credits_grant_balance
      FROM contact_messages
      ORDER BY created_at DESC
      LIMIT ?`,
@@ -92,7 +97,8 @@ export const getContactMessageByToken = async (env, token) => {
   await ensureContactMessages(env.ACCOUNT_DB)
   return env.ACCOUNT_DB.prepare(
     `SELECT id, created_at, name, email, topic, message, signed_in, user_id, card_id, page, browser, country,
-            reply_token, draft_subject, draft_text, draft_created_at, answered_at, sent_at, status
+            reply_token, draft_subject, draft_text, draft_created_at, answered_at, sent_at, status,
+            credits_granted, credits_granted_at, credits_grant_user_id, credits_grant_balance
      FROM contact_messages
      WHERE reply_token = ?`,
   ).bind(token).first()
@@ -117,6 +123,16 @@ export const markContactMessageSent = async (env, id) => {
      SET answered_at = ?, sent_at = ?, status = 'sent'
      WHERE id = ? AND sent_at IS NULL`,
   ).bind(now, now, id).run()
+}
+
+export const markContactCreditsGranted = async (env, { id, amount, userId, balance }) => {
+  if (!env.ACCOUNT_DB || !id) return
+  await ensureContactMessages(env.ACCOUNT_DB)
+  await env.ACCOUNT_DB.prepare(
+    `UPDATE contact_messages
+     SET credits_granted = ?, credits_granted_at = ?, credits_grant_user_id = ?, credits_grant_balance = ?
+     WHERE id = ? AND credits_granted_at IS NULL`,
+  ).bind(amount, new Date().toISOString(), userId, balance, id).run()
 }
 
 export const markContactMessageHandled = async (env, id) => {

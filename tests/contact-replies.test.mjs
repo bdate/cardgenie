@@ -12,6 +12,7 @@ import {
   SUPPORT_SIGNATURE,
   buildDraftNoticeCopy,
   extractReplyToken,
+  creditGrantFromComment,
   handleContactApprovalEmail,
   isHandledReply,
   isSendApproval,
@@ -349,6 +350,185 @@ test('Send after a comment emails the corrected draft', async () => {
   } finally {
     globalThis.fetch = originalFetch
   }
+})
+
+const accountDatabase = () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec(`
+    CREATE TABLE users (
+      id TEXT PRIMARY KEY,
+      phone_e164 TEXT NOT NULL UNIQUE,
+      email TEXT,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT NOT NULL,
+      last_login_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      signup_source TEXT NOT NULL DEFAULT 'web',
+      credit_balance INTEGER NOT NULL DEFAULT 0,
+      paid_credit_balance INTEGER NOT NULL DEFAULT 0,
+      credits_granted INTEGER NOT NULL DEFAULT 0,
+      credits_purchased INTEGER NOT NULL DEFAULT 0,
+      credits_spent INTEGER NOT NULL DEFAULT 0,
+      amount_paid_cents INTEGER NOT NULL DEFAULT 0,
+      first_purchase_at TEXT,
+      last_purchase_at TEXT,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE credit_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      credits_delta INTEGER,
+      balance_after INTEGER,
+      actor_type TEXT,
+      payment_id TEXT,
+      note TEXT
+    );
+  `)
+  return {
+    prepare(sql) {
+      let params = []
+      return {
+        bind(...args) {
+          params = args
+          return this
+        },
+        async run() {
+          return db.prepare(sql).run(...params)
+        },
+        async first() {
+          return db.prepare(sql).get(...params)
+        },
+        async all() {
+          return { results: db.prepare(sql).all(...params) }
+        },
+      }
+    },
+    raw: db,
+  }
+}
+
+test('reads a credit grant from the support comment', () => {
+  assert.equal(creditGrantFromComment('give her 5 extra credits'), 5)
+  assert.equal(creditGrantFromComment('Please add 5 credits to her account.'), 5)
+  assert.equal(creditGrantFromComment('add five credits'), 5)
+  assert.equal(creditGrantFromComment('She has 5 credits left.'), 0)
+  assert.equal(creditGrantFromComment('Do not add 5 credits.'), 0)
+})
+
+test('a comment that asks for credits adds them before the corrected draft', async () => {
+  const ACCOUNT_DB = accountDatabase()
+  const env = { ACCOUNT_DB, OPENAI_API_KEY: 'test-key' }
+  ACCOUNT_DB.raw.prepare(
+    `INSERT INTO users (
+      id, phone_e164, email, created_at, last_used_at, last_login_at, credit_balance, credits_granted, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run('user-joanna', '+19172323075', 'joannaroland27@gmail.com', '2026-12-29T16:23:11.765Z', '2026-12-29T16:23:11.765Z', '2026-12-29T16:23:11.765Z', 5, 2, '2026-12-29T16:23:11.765Z')
+
+  const saved = await saveContactMessage(env, {
+    name: 'Joanna Roland',
+    email: 'joannaroland27@gmail.com',
+    topic: 'General questions',
+    message: 'Changing the cover is using up credits.',
+    signedIn: '+19172323075',
+    userId: 'user-joanna',
+  })
+  await saveContactDraft(env, {
+    id: saved.id,
+    subject: 'Credit Issues and Image Update',
+    text: withSupportSignature('Hi Joanna,\n\nChanging the cover uses 1 credit.'),
+  })
+
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      output_text: JSON.stringify({
+        subject: 'Credit Issues and Image Update',
+        body: 'Hi Joanna,\n\nI added 5 credits to your account. You now have 10 credits.',
+      }),
+    }),
+  })
+
+  const sent = []
+  try {
+    const result = await handleContactApprovalEmail({
+      from: 'nasser@gcuniverse.com',
+      to: 'approve@reply.card-genie.com',
+      headers: { get: () => `Re: Draft reply for Joanna [${saved.replyToken}]` },
+      raw: new TextEncoder().encode('give her 5 extra credits'),
+      setReject() {},
+    }, env, {
+      sendEmail: async (payload) => {
+        sent.push(payload)
+      },
+    })
+    assert.equal(result.reason, 'comment')
+    assert.equal(result.grant.ok, true)
+    assert.equal(result.grant.amount, 5)
+    assert.equal(result.grant.balance, 10)
+    const user = ACCOUNT_DB.raw.prepare('SELECT credit_balance, credits_granted FROM users WHERE id = ?').get('user-joanna')
+    assert.equal(user.credit_balance, 10)
+    assert.equal(user.credits_granted, 7)
+    const row = await getContactMessageByToken(env, saved.replyToken)
+    assert.equal(row.credits_granted, 5)
+    assert.equal(row.credits_grant_balance, 10)
+    assert.equal(sent.some((item) => item.to === 'joannaroland27@gmail.com'), false)
+    assert.match(sent[0].copy.text, /Added 5 credits. The account now has 10 credits./)
+
+    const again = await handleContactApprovalEmail({
+      from: 'nasser@gcuniverse.com',
+      to: 'approve@reply.card-genie.com',
+      headers: { get: () => `Re: Draft reply for Joanna [${saved.replyToken}]` },
+      raw: new TextEncoder().encode('give her 5 extra credits'),
+      setReject() {},
+    }, env, {
+      sendEmail: async (payload) => {
+        sent.push(payload)
+      },
+    })
+    assert.equal(again.grant.alreadyGranted, true)
+    const after = ACCOUNT_DB.raw.prepare('SELECT credit_balance FROM users WHERE id = ?').get('user-joanna')
+    assert.equal(after.credit_balance, 10)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('Send is blocked when the draft claims credits that were not added', async () => {
+  const env = { ACCOUNT_DB: database() }
+  const saved = await saveContactMessage(env, {
+    name: 'Joanna Roland',
+    email: 'joannaroland27@gmail.com',
+    topic: 'General questions',
+    message: 'Changing the cover is using up credits.',
+    signedIn: '+19172323075',
+  })
+  await saveContactDraft(env, {
+    id: saved.id,
+    subject: 'Credit Issues and Image Update',
+    text: withSupportSignature("Hi Joanna,\n\nI've added 5 credits to your account."),
+  })
+
+  const sent = []
+  const result = await handleContactApprovalEmail({
+    from: 'nasser@gcuniverse.com',
+    to: 'approve@reply.card-genie.com',
+    headers: { get: () => `Re: Draft reply for Joanna [${saved.replyToken}]` },
+    raw: new TextEncoder().encode('Send'),
+    setReject() {},
+  }, env, {
+    sendEmail: async (payload) => {
+      sent.push(payload)
+    },
+  })
+  assert.equal(result.blocked, true)
+  assert.equal(sent.some((item) => item.to === 'joannaroland27@gmail.com'), false)
+  assert.match(sent[0].copy.subject, /Not sent/)
+  const row = await getContactMessageByToken(env, saved.replyToken)
+  assert.equal(row.sent_at, null)
 })
 
 test('sends the stored draft only after Send, then marks the note answered', async () => {
