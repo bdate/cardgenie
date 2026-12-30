@@ -18,6 +18,7 @@ import {
   zoneWindows,
 } from './reminder-dates.js'
 import { buildReminderEmail } from './reminder-email.js'
+import { reminderRenewalNote, renewalDetails, renewalState } from './reminder-renewal.js'
 
 const nowIso = () => new Date().toISOString()
 
@@ -89,10 +90,11 @@ const publicReminder = (row, sending) => ({
   createdAt: row.createdAt,
 })
 
-const publicSettings = (settings, reminders) => {
+const publicSettings = (settings, reminders, payment = null) => {
   const active = planIsActive(settings.planUntil)
   const limit = storageLimit(settings.planUntil, settings.planLimit)
   const sending = sendingIds(reminders, limit)
+  const details = renewalDetails({ reminders, settings, payment })
   return {
     settings: {
       notifyEmail: settings.notifyEmail || '',
@@ -109,6 +111,7 @@ const publicSettings = (settings, reminders) => {
     },
     planActive: active,
     planUntil: active ? settings.planUntil : null,
+    renewal: renewalState(settings, new Date(), details),
     limit,
     freeLimit: FREE_REMINDER_LIMIT,
     paidLimit: PAID_REMINDER_LIMIT,
@@ -165,9 +168,16 @@ export const createMemoryReminderDb = () => {
   const reminders = []
   const sends = new Set()
   const users = new Map()
+  const payments = new Map()
   return {
     async rememberUser(user) {
       users.set(user.id, { email: user.email || '', phone: user.phone || '' })
+    },
+    async rememberPlanPayment(userId, payment) {
+      payments.set(userId, payment)
+    },
+    async lastPlanPayment(userId) {
+      return payments.get(userId) || null
     },
     async getSettings(userId) {
       return settings.get(userId) || null
@@ -433,6 +443,26 @@ export const createD1ReminderDb = (d1) => ({
     const row = await d1.prepare(`SELECT user_id FROM reminder_settings WHERE plan_payment_intent = ?`).bind(paymentIntent).first()
     return row?.user_id || null
   },
+  async lastPlanPayment(userId) {
+    const row = await d1.prepare(
+      `SELECT paid_at, created_at, amount_cents, credits_purchased, status, amount_refunded_cents
+         FROM payments
+        WHERE user_id = ?
+          AND status = 'paid'
+          AND COALESCE(amount_refunded_cents, 0) < amount_cents
+          AND (
+            (credits_purchased = 5 AND amount_cents IN (1000, 2400))
+            OR (credits_purchased = 0 AND amount_cents > 0 AND amount_cents < 2400)
+          )
+        ORDER BY COALESCE(paid_at, created_at) DESC
+        LIMIT 1`,
+    ).bind(userId).first()
+    if (!row) return null
+    return {
+      paidAt: row.paid_at || row.created_at || '',
+      amountCents: Number(row.amount_cents) || 0,
+    }
+  },
 })
 
 const loadOwned = async (db, userId) => {
@@ -444,7 +474,8 @@ const loadOwned = async (db, userId) => {
 
 export const getReminderState = async (db, userId) => {
   const { settings, reminders, hasSettings } = await loadOwned(db, userId)
-  return { ...publicSettings(settings, reminders), settingsSaved: hasSettings }
+  const payment = db.lastPlanPayment ? await db.lastPlanPayment(userId) : null
+  return { ...publicSettings(settings, reminders, payment), settingsSaved: hasSettings }
 }
 
 export const saveReminderSettings = async (db, userId, raw) => {
@@ -592,6 +623,7 @@ export const collectDueReminders = async (db, now, { cardUrl, unsubscribeUrl, as
     for (const userId of userIds) {
       if (!seenUsers.has(userId)) {
         const owned = await loadOwned(db, userId)
+        owned.payment = db.lastPlanPayment ? await db.lastPlanPayment(userId) : null
         seenUsers.set(userId, owned)
       }
     }
@@ -614,7 +646,20 @@ export const collectDueReminders = async (db, now, { cardUrl, unsubscribeUrl, as
         const to = owned.settings.notifyEmail || contacts.get(row.userId)?.email || ''
         if (!to) continue
         const stop = unsubscribeUrl ? await unsubscribeUrl(row.userId) : ''
-        const mail = buildReminderEmail({ reminder: row, offset: match.offset, eventYear: match.eventYear, link, stop, assetBase, planCredits: active })
+        const mail = buildReminderEmail({
+          reminder: row,
+          offset: match.offset,
+          eventYear: match.eventYear,
+          link,
+          stop,
+          assetBase,
+          planCredits: active,
+          renewalNote: reminderRenewalNote(
+            owned.settings,
+            now,
+            renewalDetails({ reminders: owned.reminders, settings: owned.settings, payment: owned.payment, now }),
+          ),
+        })
         due.push({
           claimId,
           userId: row.userId,

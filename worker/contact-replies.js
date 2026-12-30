@@ -454,7 +454,7 @@ Rules:
 - If a price, date limit, credit cost, or product rule is not in those sources, do not invent it.
 - Do not invent account details, payments, or card status.
 - Do not offer a refund unless the shopper asked for money back.
-- If they asked to cancel, explain what they actually have. A yearly reminder plan is a one-time charge and does not renew. The charge stays unless they ask for it back. Do not encourage a refund.
+- If they asked to cancel, explain what they actually have. A yearly reminder plan is a one-time charge and does not renew. We will not charge them again unless they choose to renew. The charge stays unless they ask for it back. Do not encourage a refund.
 - Do not say a refund, cancellation, deletion, or card send has already been done.
 - Do not say credits were added, given, or granted.
 - Do not include a closing or signature such as Best regards, Thanks, or Victor. The signature is added later.

@@ -639,7 +639,7 @@ const monthDay = (month, day) => {
   return label && day ? `${label} ${Number(day)}` : ''
 }
 
-export const buildReminderEmail = ({ reminder, offset, eventYear, link, stop, assetBase = ASSET_BASE, planCredits = false }) => {
+export const buildReminderEmail = ({ reminder, offset, eventYear, link, stop, assetBase = ASSET_BASE, planCredits = false, renewalNote = null }) => {
   const name = String(reminder?.name || 'Someone').trim() || 'Someone'
   const occasion = occasionName(reminder)
   const lower = occasion.toLowerCase()
@@ -668,12 +668,21 @@ export const buildReminderEmail = ({ reminder, offset, eventYear, link, stop, as
     gallery.caption,
     ...samples.map((sample) => sample.src),
     '',
+    ...(renewalNote?.text ? [renewalNote.text, ...(renewalNote.href ? [`Renew: ${renewalNote.href}`] : []), ''] : []),
     stop ? `Stop these emails: ${stop}` : `You can turn these off in your Card Genie account: ${remindersPage}`,
     '',
     MAILING,
   ].join('\n')
   const rowHtml = [0, 1].map((row) => `<tr>${samples.slice(row * 3, row * 3 + 3).map((sample) => `<td width="33%" valign="top" style="padding:6px;"><a href="${esc(link)}" style="text-decoration:none;"><img src="${esc(sample.src)}" width="168" alt="${esc(sample.alt)}" style="width:100%;max-width:168px;height:auto;border:0;border-radius:12px;display:block;"></a></td>`).join('')}</tr>`).join('')
-  const html = `<div style="margin:0;padding:24px 12px;background:#f4efe8;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:18px;border-collapse:separate;"><tr><td style="padding:28px 28px 6px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;color:#24312b;">${esc(headline)}</td></tr><tr><td style="padding:8px 28px 18px;font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#3d4a43;">${esc(detail)}</td></tr><tr><td style="padding:0 28px 22px;"><a href="${esc(link)}" style="display:inline-block;padding:14px 22px;background:#f59e33;color:#ffffff;text-decoration:none;border-radius:12px;font-family:Arial,sans-serif;font-size:16px;font-weight:700;">${esc(buttonText)}</a></td></tr><tr><td style="padding:0 28px 4px;font-family:Arial,sans-serif;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#68756b;">${esc(gallery.caption)}</td></tr><tr><td style="padding:4px 18px 18px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">${rowHtml}</table></td></tr><tr><td style="padding:4px 28px 8px;font-family:Arial,sans-serif;font-size:14px;line-height:1.5;">${stop ? `<a href="${esc(stop)}" style="color:#68756b;">Stop these emails</a>` : `<a href="${esc(remindersPage)}" style="color:#68756b;">You can turn these off in your Card Genie account.</a>`}</td></tr><tr><td style="padding:0 28px 26px;font-family:Arial,sans-serif;font-size:12px;line-height:1.5;color:#8a948c;">Card Genie by GreetingCardUniverse.com<br>154 East Prospect Avenue, Suite B · Danville, CA 94526</td></tr></table></div>`
+  const renewalStyle = renewalNote?.tone === 'urgent'
+    ? 'padding:8px 28px 12px;font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#8a3f1d;font-weight:700;'
+    : renewalNote?.tone === 'soon'
+      ? 'padding:8px 28px 12px;font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#3d4a43;'
+      : 'padding:4px 28px 10px;font-family:Arial,sans-serif;font-size:13px;line-height:1.5;color:#68756b;'
+  const renewalHtml = renewalNote?.text
+    ? `<tr><td style="${renewalStyle}">${esc(renewalNote.text)}${renewalNote.href ? ` <a href="${esc(renewalNote.href)}" style="color:inherit;">Renew</a>` : ''}</td></tr>`
+    : ''
+  const html = `<div style="margin:0;padding:24px 12px;background:#f4efe8;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:18px;border-collapse:separate;"><tr><td style="padding:28px 28px 6px;font-family:Georgia,'Times New Roman',serif;font-size:26px;line-height:1.3;color:#24312b;">${esc(headline)}</td></tr><tr><td style="padding:8px 28px 18px;font-family:Arial,sans-serif;font-size:16px;line-height:1.5;color:#3d4a43;">${esc(detail)}</td></tr><tr><td style="padding:0 28px 22px;"><a href="${esc(link)}" style="display:inline-block;padding:14px 22px;background:#f59e33;color:#ffffff;text-decoration:none;border-radius:12px;font-family:Arial,sans-serif;font-size:16px;font-weight:700;">${esc(buttonText)}</a></td></tr><tr><td style="padding:0 28px 4px;font-family:Arial,sans-serif;font-size:13px;letter-spacing:0.04em;text-transform:uppercase;color:#68756b;">${esc(gallery.caption)}</td></tr><tr><td style="padding:4px 18px 18px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;">${rowHtml}</table></td></tr>${renewalHtml}<tr><td style="padding:4px 28px 8px;font-family:Arial,sans-serif;font-size:14px;line-height:1.5;">${stop ? `<a href="${esc(stop)}" style="color:#68756b;">Stop these emails</a>` : `<a href="${esc(remindersPage)}" style="color:#68756b;">You can turn these off in your Card Genie account.</a>`}</td></tr><tr><td style="padding:0 28px 26px;font-family:Arial,sans-serif;font-size:12px;line-height:1.5;color:#8a948c;">Card Genie by GreetingCardUniverse.com<br>154 East Prospect Avenue, Suite B · Danville, CA 94526</td></tr></table></div>`
   return { subject, text, html, samples }
 }
 

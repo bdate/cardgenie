@@ -41,7 +41,8 @@ export const htmlToText = (html) =>
 
 export const supportBrief = (now = Date.now()) => `Product rules that support replies must follow:
 - Free reminders email up to ${FREE_REMINDER_LIMIT} dates. People can save more dates than that. Extra dates stay saved and stay quiet until one is paused or a yearly plan is bought.
-- The ${money(REMINDER_PLAN_CENTS)} yearly plan covers ${PAID_REMINDER_LIMIT} dates. The ${money(REMINDER_PLUS_CENTS)} yearly plan covers ${PLUS_REMINDER_LIMIT} dates. Both are billed once a year, do not renew, and include ${REMINDER_PLAN_CREDITS} credits. Both can text a US or Canadian mobile. Email reminders work in every country.
+- The ${money(REMINDER_PLAN_CENTS)} yearly plan covers ${PAID_REMINDER_LIMIT} dates. The ${money(REMINDER_PLUS_CENTS)} yearly plan covers ${PLUS_REMINDER_LIMIT} dates. Both are a one-time charge for one year, do not renew, and include ${REMINDER_PLAN_CREDITS} credits. Both can text a US or Canadian mobile. Email reminders work in every country.
+- A shopper can renew before the year ends. Unused days stay, and the new year is added after the current end date. We do not charge them unless they choose to renew.
 - Buying a plan does not turn paused dates back on.
 - If a yearly plan ends, texts stop. Email continues for the first ${FREE_REMINDER_LIMIT} dates. The charge for that year stays unless the shopper asks for it back. Do not encourage a refund.
 - A second import skips a date that already has the same name, occasion, month, and day. It does not delete dates added later. It can fill in a missing year, email, or phone. A Birthday Reminders year of 0 is kept as a date with no year.

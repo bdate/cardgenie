@@ -15847,6 +15847,7 @@ function App() {
                       <>
                         $10 per year (less than $1 a month) for 100 dates.
                         <span className="reminders-plan-line">$24 per year ($2 a month) for 500 dates.</span>
+                        <span className="reminders-plan-line">A yearly plan is a one-time charge. It does not renew on its own.</span>
                       </>
                     ) : (
                       'Birthdays, anniversaries, and the other dates you want remembered.'

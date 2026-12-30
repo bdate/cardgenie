@@ -5,6 +5,13 @@
 .reminders-group h3 { margin: 0; font-size: 1.05rem; }
 .reminders-group p { margin: 0; }
 .reminders-plan-status { margin: 0; }
+.reminders-renewal { display: grid; gap: 8px; margin: 0; padding: 14px 16px; border-radius: 16px; background: rgba(63, 155, 145, 0.12); }
+.reminders-renewal p { margin: 0; font-weight: 700; }
+.reminders-renewal .reminders-renewal-detail { font-weight: 400; }
+.reminders-renewal.is-soon { background: rgba(245, 158, 51, 0.16); }
+.reminders-renewal.is-urgent { background: rgba(245, 158, 51, 0.24); color: #8a3f1d; }
+.reminders-renewal .primary-button { margin-top: 4px; }
+.reminders-nowrap { white-space: nowrap; }
 .reminders-plan-compare { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; align-items: stretch; }
 .reminders-plan-month { display: block; margin-top: 4px; font-size: 0.85rem; font-weight: 600; }
 .reminders-plan-column { display: grid; align-content: start; gap: 8px; margin: 0; padding: 16px; border-radius: 16px; background: rgba(255, 248, 239, 0.55); border: 1px solid rgba(63, 155, 145, 0.28); }

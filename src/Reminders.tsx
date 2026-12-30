@@ -24,10 +24,22 @@ type UpgradeQuote = {
   remainingMonths: number
   planUntil: string
 }
+type Renewal = {
+  endsAt: string
+  endsOn: string
+  daysLeft: number
+  expired: boolean
+  showBanner: boolean
+  canRenewEarly: boolean
+  countLine?: string
+  coverLine?: string
+  paymentLine?: string
+}
 type State = {
   settings: Settings
   planActive: boolean
   planUntil: string | null
+  renewal?: Renewal | null
   limit: number
   reminders: Reminder[]
   accountEmail?: string
@@ -421,7 +433,16 @@ export default function RemindersPanel({
             <li><span aria-hidden="true">✓</span> Every date stays saved</li>
           </ul>
           {state?.planActive && state.limit === 100 ? (
-            <p className="reminders-plan-note">{planDate ? `This plan is on through ${planDate}.` : 'This plan is on.'}</p>
+            <>
+              <p className="reminders-plan-note">{planDate ? `This plan is on through ${planDate}.` : 'This plan is on.'}</p>
+              <p className="reminders-plan-note">
+                This is a one-time charge for one year.
+                <span className="reminders-plan-line">It DOES NOT renew, and we will not charge you again unless you choose to renew.</span>
+                <span className="reminders-plan-line">If you renew now, the unused days stay.</span>
+                <span className="reminders-plan-line">The new year is added after the <span className="reminders-nowrap">current end date</span>.</span>
+              </p>
+              <button className="primary-button" type="button" disabled={Boolean(busy) || !state} onClick={() => void startPlan('100')}>{busy === 'Checkout' ? 'Opening checkout…' : 'Renew for another year'}</button>
+            </>
           ) : state?.planActive && state.limit === 500 ? (
             <p className="reminders-plan-note">Your 500-date plan covers this.</p>
           ) : (
@@ -448,7 +469,16 @@ export default function RemindersPanel({
             <li><span aria-hidden="true">✓</span> Every date stays saved</li>
           </ul>
           {state?.planActive && state.limit === 500 ? (
-            <p className="reminders-plan-note">{planDate ? `This plan is on through ${planDate}.` : 'This plan is on.'}</p>
+            <>
+              <p className="reminders-plan-note">{planDate ? `This plan is on through ${planDate}.` : 'This plan is on.'}</p>
+              <p className="reminders-plan-note">
+                This is a one-time charge for one year.
+                <span className="reminders-plan-line">It DOES NOT renew, and we will not charge you again unless you choose to renew.</span>
+                <span className="reminders-plan-line">If you renew now, the unused days stay.</span>
+                <span className="reminders-plan-line">The new year is added after the <span className="reminders-nowrap">current end date</span>.</span>
+              </p>
+              <button className="primary-button" type="button" disabled={Boolean(busy) || !state} onClick={() => void startPlan('500')}>{busy === 'Checkout' ? 'Opening checkout…' : 'Renew for another year'}</button>
+            </>
           ) : state?.upgrade ? (
             <>
               <p className="reminders-plan-note">
@@ -462,6 +492,10 @@ export default function RemindersPanel({
           )}
         </article>
       </div>
+      <p className="reminders-plan-note">
+        A yearly plan is a one-time charge for one year.
+        <span className="reminders-plan-line">It does not renew on its own.</span>
+      </p>
       <p className="reminders-plan-note">{cellphoneCountryNote}</p>
     </section>
   }
@@ -484,6 +518,7 @@ export default function RemindersPanel({
       <p className="reminders-notice" role="status">
         Payment received.
         <span className="reminders-plan-line">Your yearly plan includes 5 credits. That sends one card.</span>
+        <span className="reminders-plan-line">This is a one-time charge. It does not renew on its own.</span>
       </p>
     ) : notice === 'paid-missing' ? (
       <p className="reminders-notice" role="status">
@@ -493,6 +528,29 @@ export default function RemindersPanel({
     ) : notice ? <p className="reminders-notice" role="status">{notice}</p> : null}
     {!importItems && importSkipMessage(importSkipped) ? <p className="reminders-import-note" role="status">{importSkipMessage(importSkipped)}</p> : null}
     {!state ? <p>Loading your dates…</p> : <>
+      {state.renewal?.showBanner && (
+        <div className={`reminders-renewal${state.renewal.expired || state.renewal.daysLeft <= 3 ? ' is-urgent' : state.renewal.daysLeft <= 13 ? ' is-soon' : ''}`} role="status">
+          {state.renewal.expired ? (
+            <>
+              <p>Your yearly plan ended on <span className="reminders-nowrap">{state.renewal.endsOn}</span>.</p>
+              {state.renewal.paymentLine && <p className="reminders-plan-line">{state.renewal.paymentLine}</p>}
+              {state.renewal.countLine && <p className="reminders-plan-line reminders-renewal-detail">{state.renewal.countLine}</p>}
+              {state.renewal.coverLine && <p className="reminders-plan-line reminders-renewal-detail">{state.renewal.coverLine}</p>}
+              <p className="reminders-plan-line">It did not renew. Texts are off.</p>
+            </>
+          ) : (
+            <>
+              <p>Your yearly plan ends on <span className="reminders-nowrap">{state.renewal.endsOn}</span>.</p>
+              {state.renewal.paymentLine && <p className="reminders-plan-line">{state.renewal.paymentLine}</p>}
+              {state.renewal.countLine && <p className="reminders-plan-line reminders-renewal-detail">{state.renewal.countLine}</p>}
+              {state.renewal.coverLine && <p className="reminders-plan-line reminders-renewal-detail">{state.renewal.coverLine}</p>}
+              <p className="reminders-plan-line">It does not renew on its own. We will not charge you unless you choose to renew.</p>
+              <p className="reminders-plan-line reminders-renewal-detail">If you renew now, the unused days stay. The new year is added after <span className="reminders-nowrap">{state.renewal.endsOn}</span>.</p>
+            </>
+          )}
+          <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>{state.renewal.expired ? 'Renew' : 'Renew for another year'}</button>
+        </div>
+      )}
       <div className="reminders-settings">
         <div className="reminders-group" id="email-reminders">
           <h3>Email reminders</h3>
@@ -586,10 +644,11 @@ export default function RemindersPanel({
               <span className="reminders-plan-rest">for 100 dates.</span>
               <span className="reminders-plan-line">$24 per year ($2 a month) for 500.</span>
               <span className="reminders-plan-line">Both include cellphone reminders for US and Canadian mobiles.</span>
+              <span className="reminders-plan-line">A yearly plan is a one-time charge. It does not renew on its own.</span>
             </p>
           </div>
         )}
-        {planDate && <p className="reminders-plan-status">The yearly plan is on through {planDate}. If it lapses, every date stays saved, texts stop, and email continues for the first 25 that are still on.</p>}
+        {planDate && <p className="reminders-plan-status">The yearly plan is on through {planDate}. It does not renew on its own. If it ends, every date stays saved, texts stop, and email continues for the first 25 that are still on.</p>}
         {state.planActive && state.limit === 100 && state.upgrade && (
           <div className="reminders-group reminders-plan-offer">
             <h3>Need more dates?</h3>
@@ -672,6 +731,7 @@ export default function RemindersPanel({
               <span className="reminders-plan-rest">for 100 dates.</span>
               <span className="reminders-plan-line">$24 per year ($2 a month) for 500.</span>
               <span className="reminders-plan-line">Both include cellphone reminders for US and Canadian mobiles.</span>
+              <span className="reminders-plan-line">A yearly plan is a one-time charge. It does not renew on its own.</span>
             </p>
               </div>
             )}
@@ -722,6 +782,7 @@ export default function RemindersPanel({
               <span className="reminders-plan-rest">for 100 dates.</span>
               <span className="reminders-plan-line">$24 per year ($2 a month) for 500.</span>
               <span className="reminders-plan-line">Both include cellphone reminders for US and Canadian mobiles.</span>
+              <span className="reminders-plan-line">A yearly plan is a one-time charge. It does not renew on its own.</span>
             </p>
           </div>
         )}

@@ -10,7 +10,18 @@ import {
   saveReminderSettings,
   upgradeReminderPlan,
 } from './reminders.js'
-import { reminderPlanById, reminderUpgradeQuote, storageLimit } from './reminder-dates.js'
+import { planIsActive, reminderPlanById, reminderUpgradeQuote, storageLimit } from './reminder-dates.js'
+import {
+  buildRenewalEmail,
+  buildRenewalText,
+  isRenewalNoticeHour,
+  planEndLabel,
+  renewalDetails,
+  renewalEmailKey,
+  renewalNoticeKind,
+  renewalTextKey,
+  shouldSkipRenewalAccount,
+} from './reminder-renewal.js'
 import { listTodayReminderEmails } from './reminder-today.js'
 import {
   UNSENT_FOLLOWUP_BATCH,
@@ -5253,7 +5264,11 @@ const handleReminderCheckout = async (request, env) => {
   if (!plan) return jsonResponse(request, env, { error: 'Choose a yearly plan.' }, 400)
   const appUrl = getCheckoutReturnBaseUrl(request, env)
   const planName = plan.limit === 500 ? '500 dates' : '100 dates'
-  const upgrade = plan.limit === 500 ? await reminderUpgradeForUser(env, session.userId) : null
+  const db = await remindersDatabase(env)
+  const settings = await db.getSettings(session.userId)
+  const currentLimit = storageLimit(settings?.planUntil, settings?.planLimit)
+  const renewing = planIsActive(settings?.planUntil) && currentLimit === plan.limit
+  const upgrade = !renewing && plan.limit === 500 ? await reminderUpgradeForUser(env, session.userId) : null
   const chargeCents = upgrade?.cents || plan.cents
   try {
     const checkoutSession = await stripe.checkout.sessions.create({
@@ -5264,10 +5279,16 @@ const handleReminderCheckout = async (request, env) => {
           currency: 'usd',
           unit_amount: chargeCents,
           product_data: {
-            name: upgrade ? 'Card Genie reminders, upgrade to 500 dates' : `Card Genie reminders for a year, ${planName}`,
+            name: upgrade
+              ? 'Card Genie reminders, upgrade to 500 dates'
+              : renewing
+                ? `Card Genie reminders, another year, ${planName}`
+                : `Card Genie reminders for a year, ${planName}`,
             description: upgrade
-              ? `Raises this year's plan to 500 dates. The end date stays the same.`
-              : `Up to ${plan.limit} dates, cellphone reminders for US and Canadian mobiles, and 5 credits. Billed once per year.`,
+              ? `Raises this year's plan to 500 dates. The end date stays the same. This is a one-time charge. It does not renew.`
+              : renewing
+                ? `Adds another year after the current end date. Unused days stay. One-time charge. It does not renew.`
+                : `Up to ${plan.limit} dates, cellphone reminders for US and Canadian mobiles, and 5 credits. One-time charge for one year. It does not renew.`,
           },
         },
       }],
@@ -5279,6 +5300,7 @@ const handleReminderCheckout = async (request, env) => {
         userId: session.userId,
         plan: plan.id,
         ...(upgrade ? { upgrade: '1' } : {}),
+        ...(renewing ? { renew: '1' } : {}),
         ...(body.partner === 'reminder' ? { partner: 'reminder' } : {}),
       },
     })
@@ -5395,6 +5417,72 @@ const handleReminderStop = async (request, env) => {
   const db = await remindersDatabase(env)
   await saveReminderSettings(db, user.id, { textEnabled: false, stop: true })
   return new Response('', { status: 204 })
+}
+
+const sendPlanRenewalNotices = async (env) => {
+  if (!env.ACCOUNT_DB || !env.CARD_STORE) return
+  const now = new Date()
+  const { results = [] } = await env.ACCOUNT_DB.prepare(
+    `SELECT s.user_id, s.plan_until, s.plan_limit, s.time_zone, s.notify_email, s.notify_phone,
+            s.text_enabled, s.text_opt_out, u.email, u.phone_e164, u.preferred_name, u.status
+       FROM reminder_settings s
+       JOIN users u ON u.id = s.user_id
+      WHERE s.plan_until IS NOT NULL
+        AND s.plan_until >= datetime('now', '-8 days')
+        AND s.plan_until <= datetime('now', '+15 days')`,
+  ).all()
+  for (const row of results) {
+    if (shouldSkipRenewalAccount(row)) continue
+    const settings = {
+      planUntil: row.plan_until,
+      planLimit: row.plan_limit,
+      timeZone: row.time_zone,
+    }
+    if (!isRenewalNoticeHour(now, settings.timeZone)) continue
+    const kind = renewalNoticeKind(settings, now)
+    const endsOn = planEndLabel(settings.planUntil, settings.timeZone)
+    const to = String(row.notify_email || row.email || '').trim()
+    const db = await remindersDatabase(env)
+    const reminders = await db.listReminders(row.user_id)
+    const payment = await db.lastPlanPayment(row.user_id)
+    const details = renewalDetails({ reminders, settings, payment, now })
+    if (kind && to && endsOn) {
+      const key = renewalEmailKey(row.user_id, settings.planUntil, kind)
+      if (!(await env.CARD_STORE.get(key))) {
+        await env.CARD_STORE.put(key, now.toISOString(), { expirationTtl: 60 * 60 * 24 * 400 })
+        try {
+          await sendEmailDelivery({
+            env,
+            to,
+            copy: buildRenewalEmail({
+              kind,
+              name: row.preferred_name,
+              endsOn,
+              planLimit: row.plan_limit,
+              details,
+            }),
+          })
+        } catch (error) {
+          await env.CARD_STORE.delete(key)
+          console.error('plan renewal email failed', row.user_id, error)
+        }
+      }
+    }
+    if (kind === 'before7' && row.text_enabled && !row.text_opt_out && planIsActive(settings.planUntil, now.getTime())) {
+      const phone = String(row.notify_phone || '').replace(/\D/g, '')
+      const textPhone = phone.length === 10 ? `+1${phone}` : ''
+      if (!textPhone) continue
+      const textKey = renewalTextKey(row.user_id, settings.planUntil)
+      if (await env.CARD_STORE.get(textKey)) continue
+      await env.CARD_STORE.put(textKey, now.toISOString(), { expirationTtl: 60 * 60 * 24 * 400 })
+      try {
+        await sendTextDelivery({ env, to: textPhone, copy: { text: buildRenewalText({ endsOn, details }) } })
+      } catch (error) {
+        await env.CARD_STORE.delete(textKey)
+        console.error('plan renewal text failed', row.user_id, error)
+      }
+    }
+  }
 }
 
 const sendDueReminders = async (env) => {
@@ -11319,5 +11407,6 @@ export default {
     ctx.waitUntil(sendReviewFollowUpEmails(env).catch((error) => console.error('review follow-ups failed', error)))
     ctx.waitUntil(sendUnsentCardFollowUps(env).catch((error) => console.error('unsent card follow-ups failed', error)))
     ctx.waitUntil(sendDueReminders(env).catch((error) => console.error('reminders failed', error)))
+    ctx.waitUntil(sendPlanRenewalNotices(env).catch((error) => console.error('plan renewal notices failed', error)))
   },
 }
