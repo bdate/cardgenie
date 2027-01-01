@@ -788,7 +788,12 @@ const buildStyleResemblanceDirection = (imageStyle = '') => {
 }
 
 const photoCastLock =
-  'The people in the attached photos are the whole cast, each person once. Do not add a person to fill a gap, balance the group, or make the card feel more like a holiday scene, and do not use a name to invent someone who is not in the photos. Do not add a dog, cat, or any other animal that is not in the photos. A tree, wreath, lights, snow, fireplace, flowers, and a new background are welcome.'
+  'The people in the attached photos are the whole cast, each person once. A person partly hidden behind someone else still counts. Count humans only as people. A dog, cat, or other pet is an animal, not a person. Draw exactly the people and animals in the photos: do not leave anyone out, and do not add a person or an animal. Do not add a person to fill a gap, balance the group, or make the card feel more like a holiday scene, and do not use a name to invent someone who is not in the photos. If the people list and the photo disagree, follow the photo. Keep the same people, left to right, in the same order as the photo. If they are standing, keep them standing. Do not seat anyone unless the photo shows them seated. Keep each person\'s clothing, glasses, facial hair, and age. Do not beautify anyone, and do not make anyone look younger. Keep the room and the main furniture from the photo. You may add greeting-card decoration around that scene. Do not replace the room with a different place. Do not add drinks, props, or furniture that hide or replace a person.'
+
+const missingCastPattern =
+  /\b(missing|left out|forgot|where(?:'s| is| are)|not (?:all|everyone|everybody)|everyone|everybody)\b[\s\S]{0,40}\b(people|person|persons|man|men|woman|women|someone|anyone|dog|cat|pet|animal)\b|\b(people|person|dog|cat|pet|animal)s?\b[\s\S]{0,40}\b(missing|left out|not (?:there|included|in the (?:card|picture|photo|cover)))\b/i
+
+const refinementAsksForMissingCast = (refinement = '') => missingCastPattern.test(String(refinement || ''))
 
 const buildAttachedPhotoGuidance = (hasReferenceImages) => {
   if (!hasReferenceImages) {
@@ -837,7 +842,7 @@ CHARACTER RESEMBLANCE FROM THE SENDER'S REFERENCE PHOTOS:
 ${likenessBrief}
 
 The selected visual style is "${imageStyle}". ${buildStyleResemblanceDirection(imageStyle)}
-Match faces, age, hair, glasses, facial hair, clothing, and distinctive features. If the photos show adults, draw adults. Include a pet only when the brief names one. If the brief says there is no animal, do not draw one.
+Match faces, age, hair, glasses, facial hair, clothing, and distinctive features. If the photos show adults, draw adults. Include every animal that is visible in the photos. If the brief and the photo disagree about people or animals, follow the photo.
 ${photoCastLock}
 Do not paste the original photographs onto the card.
 If children are included, they must be fully and modestly clothed.
@@ -846,11 +851,13 @@ If children are included, they must be fully and modestly clothed.
 
 const referenceImageDescriptionPrompt = `These are private family photos for a wholesome greeting card. Write a concise likeness brief an illustrator can follow to keep a clear resemblance.
 
-Count the people. For each person, include: approximate age band (child, teen, young adult, adult, or older adult), hair color and style, facial hair, glasses, complexion, distinctive features, clothing color, and general build.
+Count humans only as people. A dog, cat, or other pet is an animal, not a person. A person partly hidden behind someone else still counts.
+Start with "People: N" and "Animals: N".
+For each person, include: approximate age band (child, teen, young adult, adult, or older adult), hair color and style, facial hair, glasses, complexion, distinctive features, clothing color, and general build.
 If several people appear together, describe them left to right.
-If no animal is visible, end with "Animals: none." Never invent a person or a pet.
+If no animal is visible, write "Animals: 0" and "Animals: none." If an animal is visible, do not write "Animals: none." Never invent a person or a pet.
 For animals that are actually visible, include species, size, coat color, and distinctive markings.
-Mention setting only if it should inspire the card.
+Mention the room, furniture, and whether people are standing or seated.
 
 Be specific about age. If people look like adults, say they are adults, not children.
 If a child appears in a bath or is not fully clothed, describe them as a clothed child of that age. Do not mention nudity, baths, or unclothed states.
@@ -1247,7 +1254,7 @@ ${
   imageMode === 'revise'
     ? '- Treat the user refinement as an edit direction, not a request for a brand-new card. Preserve the same overall concept, subject matter, mood, composition, visual style, color palette, and emotional intent as much as possible. Only change the specific things the user requested. If the request is small, keep the result close to the prior concept.'
     : hasReferenceImages
-      ? '- Create the cover from the attached photos. You may change the background, decorations, and arrangement. Do not add or remove a person. Do not add an animal that is not in the photos. Do not draw the same person twice.'
+      ? '- Create the cover from the attached photos. Keep the same people, left to right, in the same order. If they are standing, keep them standing. Do not seat anyone unless the photo shows them seated. Keep each person\'s clothing, glasses, and facial hair. Keep the room and the main furniture from the photo. You may add greeting-card decoration around that scene. Do not replace the room with a different place. Do not add drinks, props, or furniture that hide or replace a person. Do not add or remove a person. Do not add or remove an animal. Do not draw the same person twice. Do not beautify anyone, and do not make anyone look younger. If the people list and the photo disagree, follow the photo.'
       : '- Create a fresh cover concept from the card details and user direction. You may change the composition, subject matter, style, and overall concept if it better satisfies the request.'
 }
 
@@ -1503,7 +1510,7 @@ const readCoverOutsiders = async (openai, referenceImages, coverImageUrl) => {
           content: [
             {
               type: 'input_text',
-              text: 'The first images are the reference photos. The last image is the greeting-card cover painted from them. Reply with JSON only: {"extraPerson":true or false,"extraAnimal":true or false,"remove":"a short delete instruction, or empty"}. extraPerson is true only when the cover shows a person who is not in the photos, or the same person twice. extraAnimal is true only when the cover shows an animal that is not in the photos. A tree, wreath, lights, snow, fireplace, flowers, furniture, and lettering are not people or animals. If either flag is true, remove names exactly what to delete. If both are false, remove is an empty string.',
+              text: 'The first images are the reference photos. The last image is the greeting-card cover painted from them. Count humans only as people. A dog, cat, or other pet is an animal, not a person. A person partly hidden behind someone else still counts. Reply with JSON only: {"extraPerson":true or false,"extraAnimal":true or false,"missingPerson":true or false,"missingAnimal":true or false,"peopleInPhotos":0,"peopleOnCover":0,"animalsInPhotos":0,"animalsOnCover":0,"remove":"a short delete instruction, or empty","restore":"a short instruction naming who or what to put back, or empty"}. extraPerson is true only when the cover shows a person who is not in the photos, or the same person twice. extraAnimal is true only when the cover shows an animal that is not in the photos. missingPerson is true when the cover has fewer people than the photos. missingAnimal is true when the cover has fewer animals than the photos. A tree, wreath, lights, snow, fireplace, flowers, furniture, and lettering are not people or animals. If extraPerson or extraAnimal is true, remove names exactly what to delete. If missingPerson or missingAnimal is true, restore names who or what to put back. If every flag is false, remove and restore are empty strings.',
             },
             ...referenceImages.map((imageUrl) => ({
               type: 'input_image',
@@ -1520,7 +1527,10 @@ const readCoverOutsiders = async (openai, referenceImages, coverImageUrl) => {
     return {
       extraPerson: parsed.extraPerson === true,
       extraAnimal: parsed.extraAnimal === true,
+      missingPerson: parsed.missingPerson === true,
+      missingAnimal: parsed.missingAnimal === true,
       remove: String(parsed.remove || '').trim().slice(0, 400),
+      restore: String(parsed.restore || '').trim().slice(0, 400),
     }
   } catch (error) {
     console.error('cover cast check failed', error)
@@ -1547,21 +1557,29 @@ const generateImage = async (
 
   if (!referenceFiles.length) return imageUrl
 
-  const outsiders = await readCoverOutsiders(openai, referenceImages, imageUrl)
-  if (!outsiders?.extraPerson && !outsiders?.extraAnimal) return imageUrl
+  const cast = await readCoverOutsiders(openai, referenceImages, imageUrl)
+  if (!cast?.extraPerson && !cast?.extraAnimal && !cast?.missingPerson && !cast?.missingAnimal) return imageUrl
 
   const coverFile = await imageUrlToFile(imageUrl, 'cover.png')
   const removal =
-    outsiders.remove ||
+    cast.remove ||
     [
-      outsiders.extraPerson ? 'Remove every person who is not in the reference photo, and do not draw anyone twice.' : '',
-      outsiders.extraAnimal ? 'Remove every animal that is not in the reference photo.' : '',
+      cast.extraPerson ? 'Remove every person who is not in the reference photo, and do not draw anyone twice.' : '',
+      cast.extraAnimal ? 'Remove every animal that is not in the reference photo.' : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+  const restore =
+    cast.restore ||
+    [
+      cast.missingPerson ? 'Put back every person from the reference photos who is missing from the cover.' : '',
+      cast.missingAnimal ? 'Put back every animal from the reference photos that is missing from the cover.' : '',
     ]
       .filter(Boolean)
       .join(' ')
   return editImageWithFiles(
     openai,
-    `Edit this greeting-card cover. ${removal} Do not add a person or an animal. Keep the other people, their clothing, the greeting, and the decorations.`,
+    `Edit this greeting-card cover. ${removal} ${restore} Do not add a person or an animal who is not in the photos. Include every person and animal from the photos. Keep the other people, their clothing, the greeting, and the decorations. Follow the reference photos for anyone who is missing.`,
     [coverFile, ...referenceFiles],
   )
 }
@@ -1655,6 +1673,10 @@ const editImage = async (
 
   if (!sourceUrl) {
     throw new Error('Unable to load the current cover image for editing.')
+  }
+
+  if (referenceImages.length > 0 && refinementAsksForMissingCast(refinement)) {
+    return generateImage(openai, details, refinement, 'new', referenceImages, likenessBrief)
   }
 
   const currentImage = await imageUrlToFile(sourceUrl)
