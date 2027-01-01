@@ -265,6 +265,7 @@ const mapReminder = (row) => ({
   email: row.contact_email || '',
   phone: row.contact_phone || '',
   paused: row.paused,
+  pauseReason: row.pause_reason || row.pauseReason || null,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 })
@@ -312,6 +313,7 @@ export const createD1ReminderDb = (d1) => ({
       )`,
     ).run()
     await d1.prepare(`ALTER TABLE reminders ADD COLUMN source TEXT`).run().catch(() => {})
+    await d1.prepare(`ALTER TABLE reminders ADD COLUMN pause_reason TEXT`).run().catch(() => {})
     await d1.prepare(`CREATE INDEX IF NOT EXISTS idx_reminders_user ON reminders (user_id, created_at)`).run()
     await d1.prepare(`CREATE INDEX IF NOT EXISTS idx_reminders_month_day ON reminders (month, day)`).run()
     await d1.prepare(
@@ -379,17 +381,17 @@ export const createD1ReminderDb = (d1) => ({
   insertStatement(row) {
     return d1.prepare(
       `INSERT INTO reminders (
-        id, user_id, name, occasion, month, day, year, contact_email, contact_phone, paused, source, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, user_id, name, occasion, month, day, year, contact_email, contact_phone, paused, pause_reason, source, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
-      .bind(row.id, row.userId, row.name, row.occasion, row.month, row.day, row.year, row.email || null, row.phone || null, row.paused ? 1 : 0, row.source === 'import' ? 'import' : 'add', row.createdAt, row.updatedAt)
+      .bind(row.id, row.userId, row.name, row.occasion, row.month, row.day, row.year, row.email || null, row.phone || null, row.paused ? 1 : 0, row.paused ? (row.pauseReason || 'limit') : null, row.source === 'import' ? 'import' : 'add', row.createdAt, row.updatedAt)
   },
   updateStatement(userId, id, patch) {
     return d1.prepare(
-      `UPDATE reminders SET name = ?, occasion = ?, month = ?, day = ?, year = ?, contact_email = ?, contact_phone = ?, paused = ?, updated_at = ?
+      `UPDATE reminders SET name = ?, occasion = ?, month = ?, day = ?, year = ?, contact_email = ?, contact_phone = ?, paused = ?, pause_reason = ?, updated_at = ?
        WHERE user_id = ? AND id = ?`,
     )
-      .bind(patch.name, patch.occasion, patch.month, patch.day, patch.year, patch.email || null, patch.phone || null, patch.paused ? 1 : 0, nowIso(), userId, id)
+      .bind(patch.name, patch.occasion, patch.month, patch.day, patch.year, patch.email || null, patch.phone || null, patch.paused ? 1 : 0, patch.paused ? (patch.pauseReason || 'shopper') : null, nowIso(), userId, id)
   },
   async insertReminder(row) {
     await this.insertStatement(row).run()
@@ -501,7 +503,7 @@ export const addReminder = async (db, userId, raw) => {
   const active = reminders.filter((row) => !row.paused).length
   const paused = active >= remindCap(settings) ? 1 : 0
   const stamp = nowIso()
-  await db.insertReminder({ id: crypto.randomUUID(), userId, ...item, paused, source: 'add', createdAt: stamp, updatedAt: stamp })
+  await db.insertReminder({ id: crypto.randomUUID(), userId, ...item, paused, pauseReason: paused ? 'limit' : null, source: 'add', createdAt: stamp, updatedAt: stamp })
   if (!(await db.getSettings(userId))) await db.saveSettings(userId, settings)
   return getReminderState(db, userId)
 }
@@ -517,7 +519,7 @@ export const updateReminder = async (db, userId, raw) => {
   if (!item.paused && current.paused && reminders.filter((row) => row.id !== id && !row.paused).length >= remindCap(settings)) {
     return { error: remindCapError(settings) }
   }
-  await db.updateReminder(userId, id, item)
+  await db.updateReminder(userId, id, { ...item, pauseReason: item.paused ? 'shopper' : null })
   return getReminderState(db, userId)
 }
 
@@ -548,13 +550,15 @@ export const importReminders = async (db, userId, rawItems) => {
       if (turnOn && existing.paused) active += 1
       if (!turnOn && !existing.paused) active -= 1
       existing.paused = turnOn ? 0 : 1
+      existing.pauseReason = turnOn ? null : item.paused ? 'shopper' : 'limit'
       updates.push({ userId, id: existing.id, patch: existing })
       continue
     }
-    if (turnOn && active >= cap) turnOn = false
+    const heldByLimit = turnOn && active >= cap
+    if (heldByLimit) turnOn = false
     if (turnOn) active += 1
     const stamp = nowIso()
-    const row = { id: crypto.randomUUID(), userId, ...item, paused: turnOn ? 0 : 1, source: 'import', createdAt: stamp, updatedAt: stamp }
+    const row = { id: crypto.randomUUID(), userId, ...item, paused: turnOn ? 0 : 1, pauseReason: turnOn ? null : heldByLimit ? 'limit' : 'shopper', source: 'import', createdAt: stamp, updatedAt: stamp }
     inserts.push(row)
     owned.push(row)
     added += 1
@@ -567,10 +571,28 @@ export const importReminders = async (db, userId, rawItems) => {
   return { ...(await getReminderState(db, userId)), added, already, leftOut: 0 }
 }
 
+export const turnOnWaitingReminders = async (db, userId, previousLimit) => {
+  const { settings, reminders } = await loadOwned(db, userId)
+  const limit = remindCap(settings)
+  let active = reminders.filter((row) => !row.paused).length
+  const waiting = reminders
+    .filter((row) => row.paused && (row.pauseReason === 'limit' || (!row.pauseReason && active >= previousLimit)))
+    .sort((left, right) => String(left.createdAt).localeCompare(String(right.createdAt)) || String(left.id).localeCompare(String(right.id)))
+  for (const row of waiting) {
+    if (active >= limit) break
+    row.paused = 0
+    row.pauseReason = null
+    await db.updateReminder(userId, row.id, row)
+    active += 1
+  }
+}
+
 export const upgradeReminderPlan = async (db, userId) => {
   const { settings } = await loadOwned(db, userId)
+  const previousLimit = remindCap(settings)
   settings.planLimit = PLUS_REMINDER_LIMIT
   await db.saveSettings(userId, settings)
+  await turnOnWaitingReminders(db, userId, previousLimit)
   return settings.planUntil
 }
 
@@ -584,6 +606,7 @@ export const dropReminderUpgrade = async (db, userId) => {
 
 export const activateReminderPlan = async (db, userId, paymentIntent, planLimit = PAID_REMINDER_LIMIT) => {
   const { settings } = await loadOwned(db, userId)
+  const previousLimit = remindCap(settings)
   const start = Math.max(Date.now(), Date.parse(settings.planUntil || '') || 0)
   const until = new Date(start)
   until.setUTCFullYear(until.getUTCFullYear() + 1)
@@ -591,6 +614,7 @@ export const activateReminderPlan = async (db, userId, paymentIntent, planLimit 
   settings.planLimit = Number(planLimit) === PLUS_REMINDER_LIMIT ? PLUS_REMINDER_LIMIT : PAID_REMINDER_LIMIT
   settings.planPaymentIntent = paymentIntent || settings.planPaymentIntent
   await db.saveSettings(userId, settings)
+  await turnOnWaitingReminders(db, userId, previousLimit)
   return settings.planUntil
 }
 

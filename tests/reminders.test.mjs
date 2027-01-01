@@ -397,6 +397,26 @@ test('an upgrade raises the date limit and keeps the same end date', async () =>
   assert.equal(dropped.body.planUntil, until)
 })
 
+test('buying a yearly plan turns on dates the free plan held back, and leaves a shopper pause off', async () => {
+  const db = createMemoryReminderDb()
+  const items = Array.from({ length: 28 }, (_, index) => ({
+    name: `Person ${index}`,
+    occasion: 'Birthday',
+    month: 1,
+    day: (index % 28) + 1,
+  }))
+  const imported = await importReminders(db, 'user-wait', items)
+  assert.equal(imported.reminders.filter((row) => !row.paused).length, 25)
+  const held = imported.reminders.find((row) => row.paused)
+  const keptOn = imported.reminders.find((row) => !row.paused)
+  await updateReminder(db, 'user-wait', { ...keptOn, paused: true })
+  await activateReminderPlan(db, 'user-wait', 'pi_wait', 100)
+  const after = await performReminderAction(db, 'user-wait', 'list', {})
+  assert.equal(after.body.reminders.filter((row) => !row.paused).length, 27)
+  assert.equal(after.body.reminders.find((row) => row.id === held.id).paused, false)
+  assert.equal(after.body.reminders.find((row) => row.id === keptOn.id).paused, true)
+})
+
 test('reminder time zones include the UK, Canada, Australia, and Europe', async () => {
   assert.equal(resolveReminderZone('Europe/London'), 'Europe/London')
   assert.equal(resolveReminderZone('Europe/Berlin'), 'Europe/Paris')

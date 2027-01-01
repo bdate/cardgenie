@@ -7,9 +7,11 @@ import {
   endReminderPlan,
   lockDueReminders,
   performReminderAction,
+  getReminderState,
   saveReminderSettings,
   upgradeReminderPlan,
 } from './reminders.js'
+import { buildPaymentReceiptCopy } from './payment-receipt.js'
 import { planIsActive, reminderPlanById, reminderUpgradeQuote, storageLimit } from './reminder-dates.js'
 import {
   buildRenewalEmail,
@@ -4608,6 +4610,7 @@ const handleCreateCheckoutSession = async (request, env) => {
       success_url: successUrl,
       cancel_url: cancelUrl,
       client_reference_id: session.userId,
+      ...(session.email ? { customer_email: session.email } : {}),
       metadata: {
         userId: session.userId,
         phoneE164: session.phoneE164 || '',
@@ -4738,7 +4741,157 @@ const grantCreditsFromCheckoutSession = async (env, checkoutSession) => {
     }
   }
 
+  if (result?.ok !== false) {
+    try { await sendPaymentReceipt(env, checkoutSession) }
+    catch (error) { console.error('Unable to send the payment receipt.', error) }
+  }
+
   return { ok: true, ...result }
+}
+
+const PAYMENT_RECEIPT_PREFIX = 'payment-receipt:'
+
+const sendPaymentReceipt = async (env, checkoutSession) => {
+  const userId = String(checkoutSession?.metadata?.userId || checkoutSession?.client_reference_id || '').trim()
+  const checkoutId = String(checkoutSession?.id || '').trim()
+  if (!userId || !checkoutId || !env.ACCOUNT_DB) return
+  const paidCents = Math.floor(Number(checkoutSession?.amount_total) || 0)
+  if (checkoutSession?.payment_status !== 'paid' && checkoutSession?.payment_status !== 'no_payment_required') return
+  if (paidCents <= 0) return
+  const sentKey = `${PAYMENT_RECEIPT_PREFIX}${checkoutId}`
+  if (env.CARD_STORE && await env.CARD_STORE.get(sentKey)) return
+
+  const user = await env.ACCOUNT_DB.prepare(
+    `SELECT email, credit_balance, phone_e164 FROM users WHERE id = ?`,
+  ).bind(userId).first()
+  const to = String(user?.email || checkoutSession?.customer_details?.email || checkoutSession?.customer_email || '').trim()
+  if (!to || user?.phone_e164 === TEST_LOGIN_PHONE) return
+
+  const kind = checkoutSession?.metadata?.kind === 'reminder_plan' ? 'reminder_plan' : 'credits'
+  let reminders = null
+  let planLimit = 0
+  let planUntil = ''
+  if (kind === 'reminder_plan' || env.ACCOUNT_DB) {
+    try {
+      const db = await remindersDatabase(env)
+      const state = await getReminderState(db, userId)
+      const saved = state.reminders.length
+      const on = state.reminders.filter((row) => !row.paused).length
+      if (saved) reminders = { saved, on, limit: state.limit, planActive: state.planActive }
+      planLimit = state.limit
+      planUntil = state.planUntil || ''
+    } catch (error) {
+      console.error('Unable to read reminders for the payment receipt.', error)
+    }
+  }
+
+  const creditsAdded = kind === 'reminder_plan'
+    ? (checkoutSession?.metadata?.upgrade === '1' ? 0 : (reminderPlanById(checkoutSession?.metadata?.plan) || reminderPlanById('100')).credits)
+    : Math.max(0, Number(checkoutSession?.metadata?.credits) || 0)
+
+  const copy = buildPaymentReceiptCopy({
+    kind,
+    amountCents: paidCents,
+    paidAt: new Date(),
+    creditsAdded,
+    creditBalance: Number(user?.credit_balance) || 0,
+    planLimit,
+    planUntil,
+    renewing: checkoutSession?.metadata?.renew === '1',
+    upgrade: checkoutSession?.metadata?.upgrade === '1',
+    reminders,
+    remindersUrl: `${String(env.PUBLIC_APP_URL || 'https://www.card-genie.com').replace(/\/$/, '')}/reminders`,
+  })
+  copy.bcc = ['support@card-genie.com']
+  await sendEmailDelivery({ env, to, copy })
+  if (env.CARD_STORE) await env.CARD_STORE.put(sentKey, new Date().toISOString(), { expirationTtl: 400 * 24 * 60 * 60 })
+}
+
+const sendStoredPaymentReceipt = async (env, paymentId) => {
+  if (!env.ACCOUNT_DB || !paymentId) return { error: 'Missing payment.' }
+  const payment = await env.ACCOUNT_DB.prepare(
+    `SELECT id, user_id, paid_at, created_at, status, credits_purchased, amount_cents, stripe_checkout_id FROM payments WHERE id = ?`,
+  ).bind(paymentId).first()
+  if (!payment || payment.status !== 'paid') return { error: 'That payment is not a paid receipt.' }
+  const user = await env.ACCOUNT_DB.prepare(
+    `SELECT email, credit_balance, phone_e164 FROM users WHERE id = ?`,
+  ).bind(payment.user_id).first()
+  const to = String(user?.email || '').trim()
+  if (!to) return { error: 'That account has no email.' }
+
+  const event = await env.ACCOUNT_DB.prepare(
+    `SELECT credits_delta, balance_after, note FROM credit_events WHERE payment_id = ? ORDER BY created_at DESC LIMIT 1`,
+  ).bind(payment.id).first()
+  const reminderPlan = /yearly reminder plan/i.test(String(event?.note || ''))
+  const paidAt = payment.paid_at || payment.created_at
+  let planUntil = ''
+  let renewing = false
+  let planLimit = 100
+  if (reminderPlan) {
+    const earlier = await env.ACCOUNT_DB.prepare(
+      `SELECT p.id FROM payments p
+       JOIN credit_events e ON e.payment_id = p.id
+       WHERE p.user_id = ? AND p.status = 'paid' AND e.note LIKE 'Yearly reminder plan%'
+         AND p.paid_at < ?`,
+    ).bind(payment.user_id, paidAt).all()
+    const years = (earlier.results || []).length + 1
+    renewing = years > 1
+    const first = await env.ACCOUNT_DB.prepare(
+      `SELECT p.paid_at FROM payments p
+       JOIN credit_events e ON e.payment_id = p.id
+       WHERE p.user_id = ? AND p.status = 'paid' AND e.note LIKE 'Yearly reminder plan%'
+       ORDER BY p.paid_at ASC LIMIT 1`,
+    ).bind(payment.user_id).first()
+    const until = new Date(first?.paid_at || paidAt)
+    until.setUTCFullYear(until.getUTCFullYear() + years)
+    planUntil = until.toISOString()
+    if (/500/.test(String(event?.note || ''))) planLimit = 500
+  }
+
+  let reminders = null
+  try {
+    const db = await remindersDatabase(env)
+    const state = await getReminderState(db, payment.user_id)
+    if (state.reminders.length) {
+      reminders = {
+        saved: state.reminders.length,
+        on: state.reminders.filter((row) => !row.paused).length,
+        limit: reminderPlan ? planLimit : state.limit,
+        planActive: reminderPlan || state.planActive,
+      }
+    }
+  } catch (error) {
+    console.error('Unable to read reminders for a stored receipt.', error)
+  }
+
+  const copy = buildPaymentReceiptCopy({
+    kind: reminderPlan ? 'reminder_plan' : 'credits',
+    amountCents: payment.amount_cents,
+    paidAt,
+    creditsAdded: Number(event?.credits_delta || payment.credits_purchased) || 0,
+    creditBalance: Number(event?.balance_after ?? user?.credit_balance) || 0,
+    planLimit,
+    planUntil,
+    renewing,
+    reminders,
+    remindersUrl: `${String(env.PUBLIC_APP_URL || 'https://www.card-genie.com').replace(/\/$/, '')}/reminders`,
+  })
+  copy.bcc = ['support@card-genie.com']
+  await sendEmailDelivery({ env, to, copy })
+  if (env.CARD_STORE && payment.stripe_checkout_id) {
+    await env.CARD_STORE.put(`${PAYMENT_RECEIPT_PREFIX}${payment.stripe_checkout_id}`, new Date().toISOString(), { expirationTtl: 400 * 24 * 60 * 60 })
+  }
+  return { ok: true, to, subject: copy.subject }
+}
+
+const handleAdminPaymentReceipt = async (request, env) => {
+  if (!(await hasDeployNotifyKey(request, env))) {
+    return jsonResponse(request, env, { error: 'Not found.' }, 404)
+  }
+  const body = (await readJson(request)) || {}
+  const result = await sendStoredPaymentReceipt(env, String(body.paymentId || '').trim())
+  if (result.error) return jsonResponse(request, env, result, 400)
+  return jsonResponse(request, env, result)
 }
 
 const checkoutSessionIdPattern = /^cs_[A-Za-z0-9_]+$/
@@ -5322,6 +5475,7 @@ const handleReminderCheckout = async (request, env) => {
       success_url: `${appUrl}/reminders/?reminders=paid&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${appUrl}/reminders/?reminders=cancel`,
       client_reference_id: session.userId,
+      ...(session.email ? { customer_email: session.email } : {}),
       metadata: {
         kind: 'reminder_plan',
         userId: session.userId,
@@ -5366,19 +5520,22 @@ const grantReminderPlan = async (env, checkoutSession) => {
   if (paymentIntent) {
     const existing = await env.ACCOUNT_DB.prepare(`SELECT id FROM payments WHERE stripe_payment_intent_id = ?`).bind(paymentIntent).first()
     if (existing) {
-      if (checkoutSession?.metadata?.upgrade === '1') return
-      const granted = await env.ACCOUNT_DB.prepare(`SELECT id FROM credit_events WHERE payment_id = ?`).bind(existing.id).first()
-      if (!granted) {
-        await applyCreditChange(env, {
-          userId,
-          delta: plan.credits,
-          kind: 'purchase',
-          reason: 'stripe_purchase',
-          amountPaidCents: plan.cents,
-          paymentId: existing.id,
-          note: `Yearly reminder plan, ${plan.limit} dates`,
-        })
+      if (checkoutSession?.metadata?.upgrade !== '1') {
+        const granted = await env.ACCOUNT_DB.prepare(`SELECT id FROM credit_events WHERE payment_id = ?`).bind(existing.id).first()
+        if (!granted) {
+          await applyCreditChange(env, {
+            userId,
+            delta: plan.credits,
+            kind: 'purchase',
+            reason: 'stripe_purchase',
+            amountPaidCents: plan.cents,
+            paymentId: existing.id,
+            note: `Yearly reminder plan, ${plan.limit} dates`,
+          })
+        }
       }
+      try { await sendPaymentReceipt(env, checkoutSession) }
+      catch (error) { console.error('Unable to send the payment receipt.', error) }
       return
     }
   }
@@ -5395,16 +5552,19 @@ const grantReminderPlan = async (env, checkoutSession) => {
       id, user_id, created_at, paid_at, status, credits_purchased, amount_cents, currency, stripe_checkout_id, stripe_payment_intent_id
     ) VALUES (?, ?, ?, ?, 'paid', ?, ?, 'usd', ?, ?)`,
   ).bind(paymentId, userId, stamp, stamp, credits, paidCents, checkoutSession.id, paymentIntent).run()
-  if (!credits) return
-  await applyCreditChange(env, {
-    userId,
-    delta: credits,
-    kind: 'purchase',
-    reason: 'stripe_purchase',
-    amountPaidCents: paidCents,
-    paymentId,
-    note: `Yearly reminder plan, ${plan.limit} dates`,
-  })
+  if (credits) {
+    await applyCreditChange(env, {
+      userId,
+      delta: credits,
+      kind: 'purchase',
+      reason: 'stripe_purchase',
+      amountPaidCents: paidCents,
+      paymentId,
+      note: `Yearly reminder plan, ${plan.limit} dates`,
+    })
+  }
+  try { await sendPaymentReceipt(env, checkoutSession) }
+  catch (error) { console.error('Unable to send the payment receipt.', error) }
 }
 
 const handleReminderUnsubscribe = async (request, env) => {
@@ -11066,6 +11226,10 @@ const handleRequest = async (request, env, ctx) => {
 
   if (request.method === 'POST' && url.pathname === '/api/admin/internal-email') {
     return handleAdminInternalEmail(request, env)
+  }
+
+  if (request.method === 'POST' && url.pathname === '/api/admin/payment-receipt') {
+    return handleAdminPaymentReceipt(request, env)
   }
 
   if (request.method === 'POST' && url.pathname === '/api/admin/team-text') {

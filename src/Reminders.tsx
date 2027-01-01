@@ -510,7 +510,7 @@ export default function RemindersPanel({
     <p>
         We’ll remind you before{' '}
         <span className="reminders-plan-rest">a birthday or anniversary.</span>
-        <span className="reminders-plan-line">Email for 25 dates is free.{' '}<span className="reminders-plan-rest">Upgrade for cellphone reminders.</span></span>
+        <span className="reminders-plan-line">{state?.planActive ? `Your yearly plan covers ${state.limit} dates.` : <>Email for 25 dates is free.{' '}<span className="reminders-plan-rest">Upgrade for cellphone reminders.</span></>}</span>
       </p>
     {error && <p className="field-notice" role="alert">{error}</p>}
     {notice === 'checking' ? (
