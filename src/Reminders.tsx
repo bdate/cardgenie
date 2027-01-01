@@ -172,6 +172,37 @@ const withChecks = (current: State, items: BremReminderItem[]) => {
 const monthDayLabel = (month: number, day: number, year?: number | null) =>
   `${months[month - 1]} ${day}${year ? `, ${year}` : ''}`
 
+const paidReminderLines = (current: State) => {
+  const saved = current.reminders.length
+  const on = current.reminders.filter((row) => !row.paused).length
+  const off = saved - on
+  const lines: string[] = []
+  if (!saved) {
+    lines.push('Add the dates you want remembered.')
+    return lines
+  }
+  lines.push(saved === 1 ? 'You have 1 date saved.' : `You have ${saved} dates saved.`)
+  if (!off) {
+    lines.push(saved === 1 ? 'Your reminder is on.' : 'All of your reminders are on.')
+    return lines
+  }
+  if (on >= current.limit) {
+    lines.push(
+      off === 1
+        ? `1 saved date is off because this plan covers ${current.limit} dates.`
+        : `${off} saved dates are off because this plan covers ${current.limit} dates.`,
+    )
+    if (current.limit === 100 && saved > 100) lines.push('A 500-date plan can cover the rest.')
+    return lines
+  }
+  lines.push(
+    off === 1
+      ? '1 saved date is paused. You can turn it back on.'
+      : `${off} saved dates are paused. You can turn those back on.`,
+  )
+  return lines
+}
+
 const daysInMonth = (month: number) => (month === 2 ? 29 : [4, 6, 9, 11].includes(month) ? 30 : 31)
 
 const clampDay = (month: number, day: number) => Math.min(day, daysInMonth(month))
@@ -213,6 +244,7 @@ export default function RemindersPanel({
 }) {
   const [state, setState] = useState<State | null>(null)
   const [notice, setNotice] = useState('')
+  const [paidCents, setPaidCents] = useState(0)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState('')
   const [query, setQuery] = useState('')
@@ -277,8 +309,12 @@ export default function RemindersPanel({
               ? body.planActive && body.limit >= 100
               : Boolean(check.planActive || body.planActive)
           if (check?.payment?.status === 'paid' && planReady) {
+            const storedCents = Math.floor(Number(sessionStorage.getItem('cardGenieReminderPaidCents')) || 0)
+            const checkedCents = Math.floor(Number(check?.payment?.amountCents) || 0)
+            setPaidCents(checkedCents || storedCents || (body.limit === 500 ? 2400 : 1000))
             setNotice(wanted === 'upgrade' ? 'upgraded' : 'paid')
             sessionStorage.removeItem('cardGenieReminderPlan')
+            sessionStorage.removeItem('cardGenieReminderPaidCents')
             clearPaidReturnParams()
             return
           }
@@ -293,7 +329,10 @@ export default function RemindersPanel({
         if (gone) return
         const wanted = sessionStorage.getItem('cardGenieReminderPlan')
         const planReady = wanted === '500' || wanted === 'upgrade' ? body.planActive && body.limit === 500 : body.planActive
+        const storedCents = Math.floor(Number(sessionStorage.getItem('cardGenieReminderPaidCents')) || 0)
         sessionStorage.removeItem('cardGenieReminderPlan')
+        sessionStorage.removeItem('cardGenieReminderPaidCents')
+        if (planReady) setPaidCents(storedCents || (body.limit === 500 ? 2400 : 1000))
         setNotice(planReady ? (wanted === 'upgrade' ? 'upgraded' : 'paid') : 'paid-missing')
       } catch {
         if (!gone) setNotice('paid-missing')
@@ -415,8 +454,8 @@ export default function RemindersPanel({
   if (remindersPlanFromPath(window.location.pathname)) {
     return <section className="reminders" aria-label="Yearly plan">
       {error && <p className="field-notice" role="alert">{error}</p>}
-      <div className="reminders-plan-compare">
-        <article className="reminders-plan-column">
+      {!state ? <p>Loading your plan…</p> : <div className={`reminders-plan-compare${state.planActive ? ' is-paid' : ''}`}>
+        {!state.planActive && <article className="reminders-plan-column">
           <h3>Free</h3>
           <p className="reminders-plan-price">$0</p>
           <ul>
@@ -425,7 +464,7 @@ export default function RemindersPanel({
             <li className="is-missing"><span aria-hidden="true">—</span> No credits included</li>
             <li><span aria-hidden="true">✓</span> Every date stays saved</li>
           </ul>
-        </article>
+        </article>}
         <article className="reminders-plan-column is-yearly">
           <h3>100 dates</h3>
           <p className="reminders-plan-price">
@@ -497,7 +536,7 @@ export default function RemindersPanel({
             <button className="primary-button" type="button" disabled={Boolean(busy) || !state} onClick={() => void startPlan('500')}>{busy === 'Checkout' ? 'Opening checkout…' : 'Get this plan'}</button>
           )}
         </article>
-      </div>
+      </div>}
       <p className="reminders-plan-note">
         A yearly plan is a one-time charge for one year.
         <span className="reminders-plan-line">It does not renew on its own.</span>
@@ -510,7 +549,7 @@ export default function RemindersPanel({
     <p>
         We’ll remind you before{' '}
         <span className="reminders-plan-rest">a birthday or anniversary.</span>
-        <span className="reminders-plan-line">{state?.planActive ? `Your yearly plan covers ${state.limit} dates.` : <>Email for 25 dates is free.{' '}<span className="reminders-plan-rest">Upgrade for cellphone reminders.</span></>}</span>
+        {state && <span className="reminders-plan-line">{state.planActive ? `Your yearly plan covers ${state.limit} dates.` : <>Email for 25 dates is free.{' '}<span className="reminders-plan-rest">Upgrade for cellphone reminders.</span></>}</span>}
       </p>
     {error && <p className="field-notice" role="alert">{error}</p>}
     {notice === 'checking' ? (
@@ -518,14 +557,18 @@ export default function RemindersPanel({
     ) : notice === 'upgraded' ? (
       <p className="reminders-notice" role="status">
         Upgrade received.
-        <span className="reminders-plan-line">This year now covers 500 dates.</span>
+        {state ? paidReminderLines(state).map((line) => <span className="reminders-plan-line" key={line}>{line}</span>) : <span className="reminders-plan-line">This year now covers 500 dates.</span>}
       </p>
     ) : notice === 'paid' ? (
-      <p className="reminders-notice" role="status">
-        Payment received.
-        <span className="reminders-plan-line">Your yearly plan includes 5 credits. That sends one card.</span>
-        <span className="reminders-plan-line">This is a one-time charge. It does not renew on its own.</span>
-      </p>
+      <div className="reminders-notice" role="status">
+        {paidCents ? `${money(paidCents)} payment received.` : 'Payment received.'}
+        {state && paidReminderLines(state).map((line) => <span className="reminders-plan-line" key={line}>{line}</span>)}
+        <span className="reminders-plan-line">This is a one-time charge.</span>
+        <span className="reminders-plan-line">It does not renew on its own.</span>
+        {state && state.limit === 100 && state.reminders.length > 100 && state.upgrade && (
+          <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>Upgrade to 500 dates</button>
+        )}
+      </div>
     ) : notice === 'paid-missing' ? (
       <p className="reminders-notice" role="status">
         We could not confirm the yearly plan yet.
@@ -670,7 +713,10 @@ export default function RemindersPanel({
             </p>
           </div>
         )}
-        {planDate && <p className="reminders-plan-status">The yearly plan is on through {planDate}. It does not renew on its own. If it ends, every date stays saved, texts stop, and email continues for the first 25 that are still on.</p>}
+        {planDate && <p className="reminders-plan-status">
+          The yearly plan is on through {planDate}. It does not renew on its own.
+          <span className="reminders-plan-line">If the plan ends, every date stays saved, texts stop, and email continues for the first 25 that are still on.</span>
+        </p>}
         {state.planActive && state.limit === 100 && state.upgrade && (
           <div className="reminders-group reminders-plan-offer">
             <h3>Need more dates?</h3>
@@ -846,6 +892,10 @@ export default function RemindersPanel({
       if (!response.ok || !body.url) throw new Error(body.error || 'Checkout is not available yet.')
       sessionStorage.setItem('cardGenieReminderPlan', plan)
       if (plan === '500' && state?.upgrade) sessionStorage.setItem('cardGenieReminderPlan', 'upgrade')
+      sessionStorage.setItem(
+        'cardGenieReminderPaidCents',
+        String(plan === '100' ? 1000 : state?.upgrade?.cents || 2400),
+      )
       window.location.assign(body.url)
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Checkout is not available yet.')

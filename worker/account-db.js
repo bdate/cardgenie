@@ -1136,7 +1136,7 @@ export const findPaymentByStripeCheckoutId = async (env, stripeCheckoutId) => {
 
   return (
     (await env.ACCOUNT_DB.prepare(
-      `SELECT id, status, credits_purchased, user_id
+      `SELECT id, status, credits_purchased, user_id, amount_cents
        FROM payments
        WHERE stripe_checkout_id = ?
        LIMIT 1`,

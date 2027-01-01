@@ -4904,7 +4904,7 @@ const recentPaidPaymentForUser = async (env, userId) => {
   const since = new Date(Date.now() - 45 * 60 * 1000).toISOString()
   try {
     return await env.ACCOUNT_DB.prepare(
-      `SELECT id, user_id, credits_purchased, paid_at, stripe_checkout_id, status
+      `SELECT id, user_id, credits_purchased, paid_at, stripe_checkout_id, status, amount_cents
        FROM payments
        WHERE user_id = ? AND status = 'paid' AND paid_at >= ?
        ORDER BY paid_at DESC
@@ -4957,6 +4957,7 @@ const handleBillingReturnCheck = async (request, env) => {
   let paymentStatus = 'pending'
   let paymentKind = 'credits'
   let creditsAdded = 0
+  let amountCents = 0
   let checkoutId = ''
 
   if (sessionId) {
@@ -4986,6 +4987,7 @@ const handleBillingReturnCheck = async (request, env) => {
           }
           paymentStatus = 'paid'
           creditsAdded = Math.max(0, Number(checkoutSession?.metadata?.credits) || 0)
+          amountCents = Math.max(0, Math.floor(Number(checkoutSession?.amount_total) || 0))
         } else if (checkoutSession.status === 'expired') {
           paymentStatus = 'unpaid'
         }
@@ -5000,6 +5002,7 @@ const handleBillingReturnCheck = async (request, env) => {
         if (existing && existing.user_id === session.userId && existing.status === 'paid') {
           paymentStatus = 'paid'
           creditsAdded = Math.max(creditsAdded, Number(existing.credits_purchased) || 0)
+          amountCents = Math.max(amountCents, Math.floor(Number(existing.amount_cents) || 0))
           checkoutId = sessionId
         }
       } catch (error) {
@@ -5011,6 +5014,7 @@ const handleBillingReturnCheck = async (request, env) => {
     if (recent) {
       paymentStatus = 'paid'
       creditsAdded = Math.max(0, Number(recent.credits_purchased) || 0)
+      amountCents = Math.max(0, Math.floor(Number(recent.amount_cents) || 0))
       checkoutId = String(recent.stripe_checkout_id || '')
     }
   }
@@ -5056,6 +5060,7 @@ const handleBillingReturnCheck = async (request, env) => {
       status: paymentStatus,
       kind: paymentKind,
       creditsAdded,
+      amountCents,
       checkoutId,
     },
     creditBalance: account?.creditBalance ?? null,
