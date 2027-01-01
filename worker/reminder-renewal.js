@@ -72,14 +72,27 @@ export const reminderCountLine = ({ saved = 0, on = 0 } = {}) => {
   return `You have ${total} dates saved. ${active} of them ${active === 1 ? 'is' : 'are'} set to remind you.`
 }
 
-export const lastPaymentLine = (payment, now = new Date(), timeZone) => {
+export const lastPaymentParts = (payment, now = new Date(), timeZone) => {
   const paidAt = payment?.paidAt || payment?.paid_at || payment?.createdAt || payment?.created_at || ''
   const cents = Number(payment?.amountCents ?? payment?.amount_cents)
-  if (!paidAt || !Number.isFinite(cents) || cents <= 0) return ''
+  if (!paidAt || !Number.isFinite(cents) || cents <= 0) return null
   const date = planEndLabel(paidAt, timeZone)
   const ago = monthsAgoLabel(paidAt, now, timeZone)
-  if (!date || !ago) return ''
-  return `You last paid ${moneyLabel(cents)} for this plan on ${date}. That was ${ago}.`
+  if (!date || !ago) return null
+  return { amount: moneyLabel(cents), date, ago }
+}
+
+export const lastPaymentLine = (payment, now = new Date(), timeZone) => {
+  const parts = lastPaymentParts(payment, now, timeZone)
+  if (!parts) return ''
+  return `You last paid ${parts.amount} for this plan on ${parts.date}. That was ${parts.ago}.`
+}
+
+export const planGoodUntilLabel = (planUntil, timeZone) => {
+  const date = new Date(planUntil)
+  if (Number.isNaN(date.getTime())) return ''
+  date.setUTCFullYear(date.getUTCFullYear() + 1)
+  return planEndLabel(date, timeZone)
 }
 
 export const planCoverLine = (planLimit, expired = false) => {
@@ -101,6 +114,7 @@ export const renewalDetails = ({ reminders = [], settings = {}, payment = null, 
     countLine: reminderCountLine({ saved, on }),
     coverLine: planCoverLine(settings.planLimit, expired),
     paymentLine: lastPaymentLine(payment, now, settings.timeZone),
+    payment: lastPaymentParts(payment, now, settings.timeZone),
   }
 }
 
@@ -181,6 +195,12 @@ export const renewalState = (settings, now = new Date(), details = null) => {
     countLine: details?.countLine || '',
     coverLine: details?.coverLine || '',
     paymentLine: details?.paymentLine || '',
+    paymentAmount: details?.payment?.amount || '',
+    paymentOn: details?.payment?.date || '',
+    paymentAgo: details?.payment?.ago || '',
+    planLimit: details?.planLimit || (Number(settings.planLimit) === 500 ? 500 : 100),
+    priceLabel: (details?.planLimit || settings.planLimit) === 500 ? '$24' : '$10',
+    goodUntil: expired ? '' : planGoodUntilLabel(settings.planUntil, settings.timeZone),
   }
 }
 

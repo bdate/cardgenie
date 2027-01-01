@@ -7,6 +7,7 @@ import {
   lastPaymentLine,
   reminderCountLine,
   reminderRenewalNote,
+  planGoodUntilLabel,
   renewalDetails,
   renewalNoticeKind,
   renewalState,
@@ -49,6 +50,17 @@ test('My Reminders shows the renewal banner from 30 days out through 30 days aft
   assert.equal(renewalState(settings(until), new Date('2026-12-05T20:00:00.000Z')).showBanner, true)
   assert.equal(renewalState(settings(until), new Date('2027-01-10T20:00:00.000Z')).showBanner, true)
   assert.equal(renewalState(settings(until), new Date('2027-02-10T20:00:00.000Z')).showBanner, false)
+  assert.equal(planGoodUntilLabel(until, 'America/Los_Angeles'), 'December 30, 2027')
+  const banner = renewalState(settings(until), new Date('2026-12-16T20:00:00.000Z'), renewalDetails({
+    reminders: [{ paused: false }],
+    settings: { planUntil: until, planLimit: 100, timeZone: 'America/Los_Angeles' },
+    payment: { paidAt: '2025-12-17T20:00:00.000Z', amountCents: 1000 },
+    now: new Date('2026-12-16T20:00:00.000Z'),
+  }))
+  assert.equal(banner.paymentAmount, '$10')
+  assert.equal(banner.paymentOn, 'December 17, 2025')
+  assert.equal(banner.priceLabel, '$10')
+  assert.equal(banner.goodUntil, 'December 30, 2027')
 })
 
 test('renewal emails say the plan does not renew, and early renewal keeps unused days', () => {

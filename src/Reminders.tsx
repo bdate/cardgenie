@@ -34,6 +34,12 @@ type Renewal = {
   countLine?: string
   coverLine?: string
   paymentLine?: string
+  paymentAmount?: string
+  paymentOn?: string
+  paymentAgo?: string
+  planLimit?: number
+  priceLabel?: string
+  goodUntil?: string
 }
 type State = {
   settings: Settings
@@ -530,25 +536,41 @@ export default function RemindersPanel({
     {!state ? <p>Loading your dates…</p> : <>
       {state.renewal?.showBanner && (
         <div className={`reminders-renewal${state.renewal.expired || state.renewal.daysLeft <= 3 ? ' is-urgent' : state.renewal.daysLeft <= 13 ? ' is-soon' : ''}`} role="status">
+          <p className="reminders-renewal-kicker">Yearly plan</p>
           {state.renewal.expired ? (
             <>
-              <p>Your yearly plan ended on <span className="reminders-nowrap">{state.renewal.endsOn}</span>.</p>
-              {state.renewal.paymentLine && <p className="reminders-plan-line">{state.renewal.paymentLine}</p>}
-              {state.renewal.countLine && <p className="reminders-plan-line reminders-renewal-detail">{state.renewal.countLine}</p>}
-              {state.renewal.coverLine && <p className="reminders-plan-line reminders-renewal-detail">{state.renewal.coverLine}</p>}
-              <p className="reminders-plan-line">It did not renew. Texts are off.</p>
+              <p className="reminders-renewal-title">Ended <span className="reminders-nowrap">{state.renewal.endsOn}</span></p>
+              {state.renewal.paymentAmount && state.renewal.paymentOn && (
+                <p className="reminders-renewal-pay">
+                  You last paid {state.renewal.paymentAmount} on <span className="reminders-nowrap">{state.renewal.paymentOn}</span>.{' '}
+                  <span className="reminders-renewal-break">That was {state.renewal.paymentAgo}.</span>
+                </p>
+              )}
+              <p className="reminders-renewal-strong">It did not renew. Texts are off.</p>
             </>
           ) : (
             <>
-              <p>Your yearly plan ends on <span className="reminders-nowrap">{state.renewal.endsOn}</span>.</p>
-              {state.renewal.paymentLine && <p className="reminders-plan-line">{state.renewal.paymentLine}</p>}
-              {state.renewal.countLine && <p className="reminders-plan-line reminders-renewal-detail">{state.renewal.countLine}</p>}
-              {state.renewal.coverLine && <p className="reminders-plan-line reminders-renewal-detail">{state.renewal.coverLine}</p>}
-              <p className="reminders-plan-line">It does not renew on its own. We will not charge you unless you choose to renew.</p>
-              <p className="reminders-plan-line reminders-renewal-detail">If you renew now, the unused days stay. The new year is added after <span className="reminders-nowrap">{state.renewal.endsOn}</span>.</p>
+              <p className="reminders-renewal-title">Ends <span className="reminders-nowrap">{state.renewal.endsOn}</span></p>
+              {state.renewal.paymentAmount && state.renewal.paymentOn && (
+                <p className="reminders-renewal-pay">
+                  You last paid {state.renewal.paymentAmount} on <span className="reminders-nowrap">{state.renewal.paymentOn}</span>.{' '}
+                  <span className="reminders-renewal-break">That was {state.renewal.paymentAgo}.</span>
+                </p>
+              )}
+              <p className="reminders-renewal-strong">
+                It does not renew on its own.{' '}
+                <span className="reminders-renewal-break">We will not charge you unless you choose to renew.</span>
+              </p>
+              {state.renewal.goodUntil && (
+                <p className="reminders-renewal-detail">
+                  If you renew now,{' '}
+                  <span className="reminders-renewal-break">the unused days stay.</span>{' '}
+                  <span className="reminders-renewal-break">With payment, your plan is good until <span className="reminders-nowrap">{state.renewal.goodUntil}</span>.</span>
+                </p>
+              )}
             </>
           )}
-          <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>{state.renewal.expired ? 'Renew' : 'Renew for another year'}</button>
+          <button className="primary-button" type="button" disabled={Boolean(busy)} onClick={openPlan}>{`${state.renewal.priceLabel || '$10'} to Renew for another year`}</button>
         </div>
       )}
       <div className="reminders-settings">
